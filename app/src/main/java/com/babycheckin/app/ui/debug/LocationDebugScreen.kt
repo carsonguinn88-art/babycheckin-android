@@ -9,7 +9,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,15 +21,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -46,7 +42,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -64,6 +59,12 @@ import com.babycheckin.app.location.GeofenceEvaluator
 import com.babycheckin.app.location.GeofenceSnapshot
 import com.babycheckin.app.location.GeofenceState
 import com.babycheckin.app.location.NativeLocationTracker
+import com.babycheckin.app.ui.theme.AppDimens
+import com.babycheckin.app.ui.theme.BabyColors
+import com.babycheckin.app.ui.theme.CleanCard
+import com.babycheckin.app.ui.theme.HairlineDivider
+import com.babycheckin.app.ui.theme.SectionHeader
+import com.babycheckin.app.ui.theme.StatusPill
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -82,6 +83,7 @@ private data class DiagnosticLogEntry(
 @Composable
 fun LocationDebugScreen(
     repository: CheckinRepository,
+    modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -115,7 +117,6 @@ fun LocationDebugScreen(
 
     val logs = remember { mutableStateListOf<DiagnosticLogEntry>() }
 
-    // 表单状态
     var selectedCoordSystem by remember { mutableStateOf(CoordSystem.WGS84) }
     var latInput by remember { mutableStateOf("") }
     var lngInput by remember { mutableStateOf("") }
@@ -223,35 +224,28 @@ fun LocationDebugScreen(
         }
     }
 
-    Scaffold { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .verticalScroll(rememberScrollState())
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            Text(
-                text = "定位围栏实时诊断",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-
-            // 1. 权限与监测开关区
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(BabyColors.SurfaceBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = AppDimens.ScreenHorizontalPadding, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(AppDimens.SectionSpacing),
+    ) {
+        // 1. 权限与监测开关区
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHeader("权限与监测")
+            CleanCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = when {
                             hasFinePermission -> "权限状态：已授予精确定位 (FINE)"
                             hasAnyPermission -> "权限状态：仅授予粗略定位，请升级为精确定位"
                             else -> "权限状态：未授予位置权限"
                         },
-                        style = MaterialTheme.typography.titleSmall,
-                        color = if (hasFinePermission) Color(0xFF1B5E20) else MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.Medium,
+                        color = if (hasFinePermission) BabyColors.Primary else BabyColors.Danger,
                     )
                     Text(
                         text = "Provider：GPS=${onOff(availability.gpsEnabled)}  网络=${onOff(availability.networkEnabled)}  Fused=${onOff(availability.fusedEnabled)}",
@@ -271,6 +265,7 @@ fun LocationDebugScreen(
                                         ),
                                     )
                                 },
+                                shape = RoundedCornerShape(AppDimens.ButtonCorner),
                                 modifier = Modifier.weight(1f),
                             ) {
                                 Text("申请精确定位")
@@ -283,6 +278,7 @@ fun LocationDebugScreen(
                                     )
                                     context.startActivity(intent)
                                 },
+                                shape = RoundedCornerShape(AppDimens.ButtonCorner),
                             ) {
                                 Text("系统设置")
                             }
@@ -308,6 +304,7 @@ fun LocationDebugScreen(
                                     }
                                 }
                             },
+                            shape = RoundedCornerShape(AppDimens.ButtonCorner),
                             modifier = Modifier.weight(1f),
                         ) {
                             Text(if (isTracking) "停止实时诊断" else "开始实时诊断")
@@ -315,27 +312,23 @@ fun LocationDebugScreen(
                     }
                 }
             }
+        }
 
-            // 2. 实时遥测卡片
-            Card(
-                modifier = Modifier.fillMaxWidth(),
-                colors = CardDefaults.cardColors(
-                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                ),
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
+        // 2. 实时遥测卡片
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHeader("实时遥测")
+            CleanCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        StateBadge(snapshot.state)
+                        DebugStatePill(snapshot.state)
                         Text(
                             text = snapshot.sample?.provider?.uppercase(Locale.US) ?: "--",
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = BabyColors.TextSecondary,
                         )
                     }
 
@@ -361,6 +354,8 @@ fun LocationDebugScreen(
                     val progress = (snapshot.elapsedDwellSeconds.toFloat() / target).coerceIn(0f, 1f)
                     LinearProgressIndicator(
                         progress = { progress },
+                        color = BabyColors.Primary,
+                        trackColor = BabyColors.PrimarySoft,
                         modifier = Modifier.fillMaxWidth(),
                     )
 
@@ -381,10 +376,12 @@ fun LocationDebugScreen(
                         Text(
                             text = "触发动作：${snapshot.triggeredKind}（当前处于诊断模式${if (writeTestCheckinEnabled) "，已开启测试落库" else "，未自动写库"}）",
                             style = MaterialTheme.typography.labelMedium,
-                            color = Color(0xFF1B5E20),
+                            color = BabyColors.Primary,
                             fontWeight = FontWeight.SemiBold,
                         )
                     }
+
+                    HairlineDivider()
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -403,19 +400,13 @@ fun LocationDebugScreen(
                     }
                 }
             }
+        }
 
-            // 3. 学校位置与围栏调参区
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Text(
-                        text = "学校位置与围栏参数（存为 WGS-84）",
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-
+        // 3. 学校位置与围栏调参区
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHeader("学校位置与围栏参数（存为 WGS-84）")
+            CleanCard {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
                         text = if (settings.schoolLat != null && settings.schoolLng != null) {
                             "当前库内学校坐标 (WGS-84)：${formatCoord(settings.schoolLat!!)}, ${formatCoord(settings.schoolLng!!)}"
@@ -446,16 +437,17 @@ fun LocationDebugScreen(
                                 }
                             }
                         },
+                        shape = RoundedCornerShape(AppDimens.ButtonCorner),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("一键将当前定位设为学校位置（WGS-84 零偏移）")
                     }
 
-                    HorizontalDivider()
+                    HairlineDivider()
 
                     Text(
                         text = "备选手动输入（保存时自动转 WGS-84）",
-                        style = MaterialTheme.typography.labelLarge,
+                        style = MaterialTheme.typography.labelMedium,
                     )
 
                     Row(
@@ -469,6 +461,10 @@ fun LocationDebugScreen(
                                 selected = selectedCoordSystem == system,
                                 onClick = { selectedCoordSystem = system },
                                 label = { Text(system.label, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = BabyColors.PrimarySoft,
+                                    selectedLabelColor = BabyColors.Primary,
+                                ),
                             )
                         }
                     }
@@ -483,6 +479,7 @@ fun LocationDebugScreen(
                             label = { Text("纬度 Lat") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
+                            shape = RoundedCornerShape(AppDimens.ButtonCorner),
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
@@ -491,6 +488,7 @@ fun LocationDebugScreen(
                             label = { Text("经度 Lng") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                             singleLine = true,
+                            shape = RoundedCornerShape(AppDimens.ButtonCorner),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -505,6 +503,7 @@ fun LocationDebugScreen(
                             label = { Text("半径(m)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
+                            shape = RoundedCornerShape(AppDimens.ButtonCorner),
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
@@ -513,14 +512,16 @@ fun LocationDebugScreen(
                             label = { Text("停留(s)") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
+                            shape = RoundedCornerShape(AppDimens.ButtonCorner),
                             modifier = Modifier.weight(1f),
                         )
                         OutlinedTextField(
                             value = accuracyInput,
                             onValueChange = { accuracyInput = it },
-                            label = { Text("精度上限(m)") },
+                            label = { Text("精度上限") },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                             singleLine = true,
+                            shape = RoundedCornerShape(AppDimens.ButtonCorner),
                             modifier = Modifier.weight(1f),
                         )
                     }
@@ -568,6 +569,7 @@ fun LocationDebugScreen(
                                 }
                             }
                         },
+                        shape = RoundedCornerShape(AppDimens.ButtonCorner),
                         modifier = Modifier.fillMaxWidth(),
                     ) {
                         Text("保存坐标与围栏参数")
@@ -577,88 +579,80 @@ fun LocationDebugScreen(
                         Text(
                             text = feedbackMessage!!,
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = BabyColors.Primary,
                         )
                     }
                 }
             }
+        }
 
-            // 4. 最近 15 条采样日志区
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+        // 4. 最近 15 条采样日志区
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SectionHeader("定位采样日志（最近 ${logs.size}/15 条）")
+                OutlinedButton(
+                    onClick = { logs.clear() },
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "定位采样日志（最近 ${logs.size}/15 条）",
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                        )
-                        OutlinedButton(onClick = { logs.clear() }) {
-                            Text("清空")
-                        }
-                    }
-
+                    Text("清空")
+                }
+            }
+            CleanCard {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (logs.isEmpty()) {
                         Text(
                             text = "暂无采样记录",
                             style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            color = BabyColors.TextSecondary,
                         )
                     } else {
                         logs.forEachIndexed { idx, entry ->
-                            if (idx > 0) HorizontalDivider()
+                            if (idx > 0) HairlineDivider()
                             Column(modifier = Modifier.padding(vertical = 4.dp)) {
                                 Text(
                                     text = "${entry.timeText} | ${entry.provider} | ±${entry.accuracyM.toInt()}m | " +
                                         "${entry.distanceM?.let { "${it.toInt()}m" } ?: "--"} | ${entry.state.label}",
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelMedium.copy(
+                                        fontFeatureSettings = "tnum",
+                                    ),
                                     fontFamily = FontFamily.Monospace,
                                 )
                                 Text(
                                     text = entry.reason,
                                     style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    color = BabyColors.TextSecondary,
                                 )
                             }
                         }
                     }
                 }
             }
-
-            Spacer(modifier = Modifier.height(16.dp))
         }
+
+        Spacer(modifier = Modifier.height(16.dp))
     }
 }
 
 @Composable
-private fun StateBadge(state: GeofenceState) {
-    val bg = when (state) {
-        GeofenceState.TRIGGERED -> Color(0xFF2E7D32)
-        GeofenceState.IN_FENCE_DWELLING -> Color(0xFF1565C0)
-        GeofenceState.IN_FENCE_OUTSIDE_WINDOW -> Color(0xFF6A1B9A)
-        GeofenceState.LOW_ACCURACY -> Color(0xFFEF6C00)
-        GeofenceState.OUTSIDE -> Color(0xFF546E7A)
-        GeofenceState.UNCONFIGURED -> Color(0xFFC62828)
-        GeofenceState.IDLE -> Color(0xFF616161)
+private fun DebugStatePill(state: GeofenceState) {
+    val (textColor, bgColor) = when (state) {
+        GeofenceState.TRIGGERED -> BabyColors.Primary to BabyColors.PrimarySoft
+        GeofenceState.IN_FENCE_DWELLING -> BabyColors.Primary to BabyColors.PrimarySoft
+        GeofenceState.IN_FENCE_OUTSIDE_WINDOW -> BabyColors.TextSecondary to BabyColors.NeutralPillBg
+        GeofenceState.LOW_ACCURACY -> BabyColors.Warning to BabyColors.WarningSoft
+        GeofenceState.OUTSIDE -> BabyColors.TextSecondary to BabyColors.NeutralPillBg
+        GeofenceState.UNCONFIGURED -> BabyColors.Danger to BabyColors.DangerSoft
+        GeofenceState.IDLE -> BabyColors.TextSecondary to BabyColors.NeutralPillBg
     }
-    Box(
-        modifier = Modifier
-            .background(color = bg, shape = RoundedCornerShape(8.dp))
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-    ) {
-        Text(
-            text = state.label,
-            color = Color.White,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.Bold,
-        )
-    }
+    StatusPill(
+        text = state.label,
+        textColor = textColor,
+        bgColor = bgColor,
+    )
 }
 
 @Composable
@@ -667,11 +661,13 @@ private fun MetricBlock(title: String, value: String) {
         Text(
             text = title,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = BabyColors.TextSecondary,
         )
         Text(
             text = value,
-            style = MaterialTheme.typography.titleLarge,
+            style = MaterialTheme.typography.titleLarge.copy(
+                fontFeatureSettings = "tnum",
+            ),
             fontWeight = FontWeight.Bold,
         )
     }

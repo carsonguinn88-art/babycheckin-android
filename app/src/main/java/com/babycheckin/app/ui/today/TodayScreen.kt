@@ -3,8 +3,8 @@ package com.babycheckin.app.ui.today
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,10 +16,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -32,10 +30,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
@@ -48,16 +49,20 @@ import com.babycheckin.app.domain.CheckinResult
 import com.babycheckin.app.domain.TimeUtil
 import com.babycheckin.app.service.CheckinMonitorService
 import com.babycheckin.app.service.MonitorScheduler
+import com.babycheckin.app.ui.theme.AppDimens
+import com.babycheckin.app.ui.theme.BabyColors
+import com.babycheckin.app.ui.theme.CleanCard
+import com.babycheckin.app.ui.theme.StatusPill
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
-import java.time.Instant
 import java.time.LocalDate
-import java.time.format.DateTimeFormatter
 
 @Composable
 fun TodayScreen(
     repository: CheckinRepository,
     onNavigateToPermissionGuide: () -> Unit,
+    onNavigateToSettings: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -83,7 +88,6 @@ fun TodayScreen(
     val settings by repository.observeSettings().collectAsState(initial = AppSettingsEntity())
     val todayRecords by repository.observeByDate(todayDate).collectAsState(initial = emptyList())
     val serviceStatus by CheckinMonitorService.status.collectAsState()
-    val wakeInfo by MonitorScheduler.wakeInfo.collectAsState()
 
     val todayStatus = remember(todayDate, todayRecords, settings) {
         checkinEngine.evaluateTodayStatus(todayDate, todayRecords, settings)
@@ -91,178 +95,115 @@ fun TodayScreen(
 
     var editingRecord by remember { mutableStateOf<CheckinEntity?>(null) }
     var outsideWindowConfirm by remember { mutableStateOf<CheckinResult.OutsideWindow?>(null) }
-    var feedbackMessage by remember { mutableStateOf<String?>(null) }
+
+    fun triggerManualCheckin(kind: String) {
+        scope.launch {
+            val now = System.currentTimeMillis()
+            val res = checkinEngine.recordCheckin(
+                CheckinRequest(
+                    kind = kind,
+                    occurredAtMillis = now,
+                    source = CheckinEntity.SOURCE_MANUAL,
+                    bypassWindow = false,
+                ),
+                settings,
+            )
+            val label = if (kind == CheckinEntity.KIND_ARRIVE) "上学" else "放学"
+            when (res) {
+                is CheckinResult.Success -> {
+                    onShowMessage(
+                        if (res.created) {
+                            "${label}打卡成功 ${res.checkin.localTime}"
+                        } else {
+                            "今日已打过${label}卡（${res.checkin.localTime}）"
+                        },
+                    )
+                    MonitorScheduler.syncSchedule(context, settings, repository, now)
+                }
+                is CheckinResult.OutsideWindow -> outsideWindowConfirm = res
+                is CheckinResult.InvalidInput -> onShowMessage(res.reason)
+            }
+        }
+    }
 
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(BabyColors.SurfaceBg)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = AppDimens.ScreenHorizontalPadding, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(AppDimens.SectionSpacing),
     ) {
-        // 1. 宝宝与日期头部卡片
-        Card(
+        // 1. 顶部区：左侧大标题+日期，右侧紧凑状态小胶囊
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.primaryContainer,
-            ),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Column(
-                modifier = Modifier.padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = "${settings.childEmoji} ${settings.childName}",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                    )
-                    Text(
-                        text = "$todayDate ${weekdayLabel(todayDate)}",
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = "学校：${settings.schoolName} · 迟到线 ${settings.lateThreshold}",
-                    style = MaterialTheme.typography.bodySmall,
+                    text = "${settings.childEmoji} ${settings.childName}",
+                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp),
                 )
-
-                // 后台监测状态小条（可点击跳转后台与权限页）
-                val monitorSummary = if (serviceStatus.isRunning) {
-                    val snap = serviceStatus.latestSnapshot
-                    val dist = snap?.distanceM?.let { "距学校 ${it.toInt()}m" } ?: "定位中"
-                    val dwell = snap?.let { "停留 ${it.elapsedDwellSeconds}/${it.targetDwellSeconds}s" } ?: ""
-                    "● 正在后台监测 · $dist $dwell".trim()
-                } else {
-                    val wakeText = wakeInfo.triggerAtMillis?.let { millis ->
-                        val fmt = Instant.ofEpochMilli(millis)
-                            .atZone(TimeUtil.DEFAULT_ZONE)
-                            .format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
-                        val kindLabel = if (wakeInfo.kind == CheckinEntity.KIND_ARRIVE) "上学" else "放学"
-                        "下次唤醒 $fmt ($kindLabel)"
-                    } ?: wakeInfo.note
-                    "○ 后台监测空闲 · $wakeText"
-                }
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f),
-                            shape = RoundedCornerShape(8.dp),
-                        )
-                        .clickable { onNavigateToPermissionGuide() }
-                        .padding(horizontal = 10.dp, vertical = 8.dp),
-                ) {
-                    Text(
-                        text = "$monitorSummary  ›",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                    )
-                }
+                Text(
+                    text = formatChineseMonthDay(todayDate),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                    color = BabyColors.TextSecondary,
+                )
             }
+
+            StatusPill(
+                text = if (serviceStatus.isRunning) "监测中" else "待机中",
+                textColor = if (serviceStatus.isRunning) BabyColors.Primary else BabyColors.TextSecondary,
+                bgColor = if (serviceStatus.isRunning) BabyColors.PrimarySoft else BabyColors.NeutralPillBg,
+                dotColor = if (serviceStatus.isRunning) BabyColors.Primary else BabyColors.TextSecondary,
+                onClick = onNavigateToPermissionGuide,
+            )
         }
 
-        // 2. 上学 / 放学双状态卡片
-        CheckinKindCard(
+        Spacer(modifier = Modifier.height(4.dp))
+
+        // 2. 核心双卡：上学到校 & 放学离校
+        TodayCheckinCard(
             title = "上学到校",
             windowText = "${settings.arriveStart}–${settings.arriveEnd}",
             record = todayStatus.arrive,
             isLate = todayStatus.isLate,
-            onClickRecord = { editingRecord = it },
+            onCheckinClick = { triggerManualCheckin(CheckinEntity.KIND_ARRIVE) },
+            onCardClick = { rec -> editingRecord = rec },
         )
 
-        CheckinKindCard(
+        TodayCheckinCard(
             title = "放学离校",
             windowText = "${settings.leaveStart}–${settings.leaveEnd}",
             record = todayStatus.leave,
             isLate = false,
-            onClickRecord = { editingRecord = it },
+            onCheckinClick = { triggerManualCheckin(CheckinEntity.KIND_LEAVE) },
+            onCardClick = { rec -> editingRecord = rec },
         )
 
-        // 3. 手动打卡操作区
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Button(
-                onClick = {
-                    scope.launch {
-                        val now = System.currentTimeMillis()
-                        val res = checkinEngine.recordCheckin(
-                            CheckinRequest(
-                                kind = CheckinEntity.KIND_ARRIVE,
-                                occurredAtMillis = now,
-                                source = CheckinEntity.SOURCE_MANUAL,
-                                bypassWindow = false,
-                            ),
-                            settings,
-                        )
-                        when (res) {
-                            is CheckinResult.Success -> {
-                                feedbackMessage = if (res.created) {
-                                    "上学打卡成功：${res.checkin.localTime}"
-                                } else {
-                                    "今日已打过上学卡（${res.checkin.localTime}）"
-                                }
-                                MonitorScheduler.syncSchedule(context, settings, repository, now)
-                            }
-                            is CheckinResult.OutsideWindow -> outsideWindowConfirm = res
-                            is CheckinResult.InvalidInput -> feedbackMessage = res.reason
-                        }
-                    }
-                },
-                modifier = Modifier.weight(1f),
+        // 3. 底部轻提示：仅未设学校坐标时展示
+        if (settings.schoolLat == null || settings.schoolLng == null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(AppDimens.ButtonCorner))
+                    .background(BabyColors.WarningSoft)
+                    .clickable(onClick = onNavigateToSettings)
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(if (todayStatus.arrive == null) "手动上学打卡" else "已打上学卡")
-            }
-
-            OutlinedButton(
-                onClick = {
-                    scope.launch {
-                        val now = System.currentTimeMillis()
-                        val res = checkinEngine.recordCheckin(
-                            CheckinRequest(
-                                kind = CheckinEntity.KIND_LEAVE,
-                                occurredAtMillis = now,
-                                source = CheckinEntity.SOURCE_MANUAL,
-                                bypassWindow = false,
-                            ),
-                            settings,
-                        )
-                        when (res) {
-                            is CheckinResult.Success -> {
-                                feedbackMessage = if (res.created) {
-                                    "放学打卡成功：${res.checkin.localTime}"
-                                } else {
-                                    "今日已打过放学卡（${res.checkin.localTime}）"
-                                }
-                                MonitorScheduler.syncSchedule(context, settings, repository, now)
-                            }
-                            is CheckinResult.OutsideWindow -> outsideWindowConfirm = res
-                            is CheckinResult.InvalidInput -> feedbackMessage = res.reason
-                        }
-                    }
-                },
-                modifier = Modifier.weight(1f),
-            ) {
-                Text(if (todayStatus.leave == null) "手动放学打卡" else "已打放学卡")
+                Text(
+                    text = "尚未设置学校位置，去设置 →",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = BabyColors.Warning,
+                )
             }
         }
-
-        if (feedbackMessage != null) {
-            Text(
-                text = feedbackMessage!!,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
     }
 
     editingRecord?.let { rec ->
@@ -273,14 +214,14 @@ fun TodayScreen(
                 scope.launch {
                     repository.updateCheckin(updated)
                     editingRecord = null
-                    feedbackMessage = "已更新记录：${updated.localTime}"
+                    onShowMessage("已更新为 ${updated.localTime}")
                 }
             },
             onDelete = { id ->
                 scope.launch {
                     repository.deleteCheckin(id)
                     editingRecord = null
-                    feedbackMessage = "已删除记录"
+                    onShowMessage("已删除该条记录")
                     MonitorScheduler.syncSchedule(context, settings, repository)
                 }
             },
@@ -291,10 +232,13 @@ fun TodayScreen(
         val kindName = if (outside.kind == CheckinEntity.KIND_ARRIVE) "上学" else "放学"
         AlertDialog(
             onDismissRequest = { outsideWindowConfirm = null },
+            containerColor = BabyColors.CardBg,
+            shape = RoundedCornerShape(AppDimens.CardCorner),
             title = { Text("当前不在${kindName}时段") },
             text = {
                 Text(
-                    "当前时间 ${outside.localTime} 不在${kindName}打卡时段（${outside.windowStart}–${outside.windowEnd}）内。是否仍要立即补录今日${kindName}打卡？",
+                    text = "当前时间 ${outside.localTime} 不在${kindName}打卡时段（${outside.windowStart}–${outside.windowEnd}）内，是否立即补录？",
+                    color = BabyColors.TextSecondary,
                 )
             },
             confirmButton = {
@@ -314,22 +258,25 @@ fun TodayScreen(
                                 settings,
                             )
                             if (res is CheckinResult.Success) {
-                                feedbackMessage = if (res.created) {
-                                    "已补录${kindName}打卡：${res.checkin.localTime}"
-                                } else {
-                                    "今日已有${kindName}记录（${res.checkin.localTime}）"
-                                }
+                                onShowMessage(
+                                    if (res.created) {
+                                        "已补录${kindName}打卡 ${res.checkin.localTime}"
+                                    } else {
+                                        "今日已有${kindName}记录（${res.checkin.localTime}）"
+                                    },
+                                )
                                 MonitorScheduler.syncSchedule(context, settings, repository, now)
                             }
                         }
                     },
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
                 ) {
                     Text("确认补录")
                 }
             },
             dismissButton = {
                 TextButton(onClick = { outsideWindowConfirm = null }) {
-                    Text("取消")
+                    Text("取消", color = BabyColors.TextSecondary)
                 }
             },
         )
@@ -337,24 +284,56 @@ fun TodayScreen(
 }
 
 @Composable
-private fun CheckinKindCard(
+private fun TodayCheckinCard(
     title: String,
     windowText: String,
     record: CheckinEntity?,
     isLate: Boolean,
-    onClickRecord: (CheckinEntity) -> Unit,
+    onCheckinClick: () -> Unit,
+    onCardClick: (CheckinEntity) -> Unit,
 ) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .let { base ->
-                if (record != null) base.clickable { onClickRecord(record) } else base
-            },
+    CleanCard(
+        onClick = if (record != null) {
+            { onCardClick(record) }
+        } else {
+            null
+        },
     ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
+        if (record == null) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = title,
+                        style = MaterialTheme.typography.titleLarge,
+                    )
+                    Text(
+                        text = windowText,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontFeatureSettings = "tnum",
+                        ),
+                    )
+                }
+
+                Button(
+                    onClick = onCheckinClick,
+                    shape = RoundedCornerShape(AppDimens.PillCorner),
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 10.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = BabyColors.Primary,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text(
+                        text = "打卡",
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+            }
+        } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
@@ -363,81 +342,65 @@ private fun CheckinKindCard(
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    color = BabyColors.TextSecondary,
                 )
                 Text(
-                    text = "时段 $windowText",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    text = if (record.source == CheckinEntity.SOURCE_AUTO) "自动" else "手动",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BabyColors.TextSecondary,
                 )
             }
 
-            if (record == null) {
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Text(
-                    text = "尚未打卡",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text(
-                        text = record.localTime,
-                        style = MaterialTheme.typography.headlineMedium,
+                    text = record.localTime,
+                    style = MaterialTheme.typography.headlineSmall.copy(
+                        fontSize = 32.sp,
+                        lineHeight = 38.sp,
                         fontWeight = FontWeight.Bold,
+                        fontFeatureSettings = "tnum",
+                    ),
+                    color = BabyColors.TextPrimary,
+                )
+
+                if (record.kind == CheckinEntity.KIND_ARRIVE) {
+                    StatusPill(
+                        text = if (isLate) "迟到" else "准时",
+                        textColor = if (isLate) BabyColors.Warning else BabyColors.Primary,
+                        bgColor = if (isLate) BabyColors.WarningSoft else BabyColors.PrimarySoft,
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        if (record.kind == CheckinEntity.KIND_ARRIVE) {
-                            BadgeTag(
-                                text = if (isLate) "迟到" else "准时",
-                                bg = if (isLate) Color(0xFFD84315) else Color(0xFF2E7D32),
-                            )
-                        }
-                        BadgeTag(
-                            text = if (record.source == CheckinEntity.SOURCE_AUTO) "自动围栏" else "手动",
-                            bg = Color(0xFF546E7A),
-                        )
-                    }
-                }
-                if (!record.note.isNullOrBlank()) {
-                    Text(
-                        text = "备注：${record.note}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                } else {
+                    StatusPill(
+                        text = "已离校",
+                        textColor = BabyColors.Primary,
+                        bgColor = BabyColors.PrimarySoft,
                     )
                 }
+            }
+
+            if (!record.note.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = "点击卡片可修改时间、备注或删除",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.primary,
+                    text = record.note,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = BabyColors.TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
     }
 }
 
-@Composable
-private fun BadgeTag(text: String, bg: Color) {
-    Box(
-        modifier = Modifier
-            .background(color = bg, shape = RoundedCornerShape(999.dp))
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-    ) {
-        Text(
-            text = text,
-            color = Color.White,
-            style = MaterialTheme.typography.labelSmall,
-            fontWeight = FontWeight.SemiBold,
-        )
-    }
-}
-
-private fun weekdayLabel(localDateStr: String): String {
-    val dow = runCatching { LocalDate.parse(localDateStr).dayOfWeek }.getOrNull() ?: return ""
-    return when (dow) {
+private fun formatChineseMonthDay(localDateStr: String): String {
+    val date = runCatching { LocalDate.parse(localDateStr) }.getOrNull() ?: return localDateStr
+    val weekday = when (date.dayOfWeek) {
         DayOfWeek.MONDAY -> "周一"
         DayOfWeek.TUESDAY -> "周二"
         DayOfWeek.WEDNESDAY -> "周三"
@@ -446,4 +409,5 @@ private fun weekdayLabel(localDateStr: String): String {
         DayOfWeek.SATURDAY -> "周六"
         DayOfWeek.SUNDAY -> "周日"
     }
+    return "${date.monthValue}月${date.dayOfMonth}日 $weekday"
 }

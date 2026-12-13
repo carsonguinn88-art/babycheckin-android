@@ -1,9 +1,13 @@
 package com.babycheckin.app.ui.settings
 
 import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.os.Build
+import android.os.PowerManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,22 +18,21 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -43,15 +46,27 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.LifecycleOwner
 import com.babycheckin.app.data.db.AppSettingsEntity
 import com.babycheckin.app.data.repository.CheckinRepository
 import com.babycheckin.app.domain.TimeUtil
+import com.babycheckin.app.export.BackupParseResult
 import com.babycheckin.app.export.DataPortability
 import com.babycheckin.app.export.RestoreOutcome
 import com.babycheckin.app.location.CoordSystem
 import com.babycheckin.app.location.CoordTransform
 import com.babycheckin.app.location.NativeLocationTracker
+import com.babycheckin.app.service.CheckinNotificationHelper
 import com.babycheckin.app.service.MonitorScheduler
+import com.babycheckin.app.ui.theme.AppDimens
+import com.babycheckin.app.ui.theme.BabyColors
+import com.babycheckin.app.ui.theme.CleanCard
+import com.babycheckin.app.ui.theme.HairlineDivider
+import com.babycheckin.app.ui.theme.SectionHeader
+import com.babycheckin.app.ui.theme.SettingsListRow
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -59,73 +74,52 @@ import java.time.LocalDate
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
+private enum class SettingsDialog {
+    NONE,
+    PROFILE,
+    ARRIVE_RULE,
+    LEAVE_RULE,
+    GEOFENCE,
+}
+
 @Composable
 fun SettingsScreen(
     repository: CheckinRepository,
     onOpenLocationDebug: () -> Unit,
     onOpenPermissionGuide: () -> Unit,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val tracker = remember(context) { NativeLocationTracker(context) }
-
     val settings by repository.observeSettings().collectAsState(initial = AppSettingsEntity())
-    val currentSample by tracker.currentSample.collectAsState()
-    val isTracking by tracker.isTracking.collectAsState()
 
-    // 表单状态
-    var childName by remember { mutableStateOf(settings.childName) }
-    var childEmoji by remember { mutableStateOf(settings.childEmoji) }
-    var schoolName by remember { mutableStateOf(settings.schoolName) }
-    var lateThreshold by remember { mutableStateOf(settings.lateThreshold) }
-    var arriveStart by remember { mutableStateOf(settings.arriveStart) }
-    var arriveEnd by remember { mutableStateOf(settings.arriveEnd) }
-    var leaveStart by remember { mutableStateOf(settings.leaveStart) }
-    var leaveEnd by remember { mutableStateOf(settings.leaveEnd) }
-    var autoArriveEnabled by remember { mutableStateOf(settings.autoArriveEnabled) }
-    var autoLeaveEnabled by remember { mutableStateOf(settings.autoLeaveEnabled) }
-    var fenceRadius by remember { mutableStateOf(settings.fenceRadiusM.toString()) }
-    var dwellSeconds by remember { mutableStateOf(settings.dwellSeconds.toString()) }
-    var minAccuracy by remember { mutableStateOf(settings.minAccuracyM.toString()) }
-    var latInput by remember { mutableStateOf(settings.schoolLat?.let { formatCoord(it) } ?: "") }
-    var lngInput by remember { mutableStateOf(settings.schoolLng?.let { formatCoord(it) } ?: "") }
-    var coordSystem by remember { mutableStateOf(CoordSystem.WGS84) }
-
+    var activeDialog by remember { mutableStateOf(SettingsDialog.NONE) }
+    var pendingRestoreJson by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var overwriteSettingsOnRestore by remember { mutableStateOf(true) }
-    var feedbackMessage by remember { mutableStateOf<String?>(null) }
-    var restoreDialogMessage by remember { mutableStateOf<String?>(null) }
+    var restoreResultDialog by remember { mutableStateOf<String?>(null) }
+    var missingPermCount by remember { mutableStateOf(countMissingPermissions(context)) }
 
-    LaunchedEffect(settings) {
-        childName = settings.childName
-        childEmoji = settings.childEmoji
-        schoolName = settings.schoolName
-        lateThreshold = settings.lateThreshold
-        arriveStart = settings.arriveStart
-        arriveEnd = settings.arriveEnd
-        leaveStart = settings.leaveStart
-        leaveEnd = settings.leaveEnd
-        autoArriveEnabled = settings.autoArriveEnabled
-        autoLeaveEnabled = settings.autoLeaveEnabled
-        fenceRadius = settings.fenceRadiusM.toString()
-        dwellSeconds = settings.dwellSeconds.toString()
-        minAccuracy = settings.minAccuracyM.toString()
-        latInput = settings.schoolLat?.let { formatCoord(it) } ?: ""
-        lngInput = settings.schoolLng?.let { formatCoord(it) } ?: ""
-    }
-
-    DisposableEffect(tracker) {
-        onDispose { tracker.stop() }
-    }
-
-    val locationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions(),
-    ) {
-        if (tracker.hasAnyLocationPermission()) {
-            tracker.start()
-            feedbackMessage = "定位已启动，请稍候再次点击「设为学校位置」"
+    val lifecycleOwner = context as? LifecycleOwner
+    DisposableEffect(lifecycleOwner) {
+        if (lifecycleOwner != null) {
+            val observer = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    missingPermCount = countMissingPermissions(context)
+                }
+            }
+            lifecycleOwner.lifecycle.addObserver(observer)
+            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
         } else {
-            feedbackMessage = "未授予位置权限，无法自动采点"
+            onDispose { }
+        }
+    }
+
+    fun persistAndSync(updated: AppSettingsEntity) {
+        scope.launch {
+            repository.saveSettings(updated)
+            MonitorScheduler.syncSchedule(context, updated, repository)
+            onShowMessage("已保存并同步调度")
         }
     }
 
@@ -141,11 +135,11 @@ fun SettingsScreen(
                     val csv = DataPortability.exportCsv(all, current.lateThreshold)
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(csv.toByteArray(Charsets.UTF_8))
-                    } ?: error("无法打开目标文件写入流")
+                    } ?: error("无法写入目标文件")
                     "已导出 ${all.size} 条记录到 CSV"
                 }.getOrElse { "CSV 导出失败：${it.message}" }
             }
-            feedbackMessage = message
+            onShowMessage(message)
         }
     }
 
@@ -161,11 +155,11 @@ fun SettingsScreen(
                     val json = DataPortability.exportJson(current, all)
                     context.contentResolver.openOutputStream(uri)?.use { out ->
                         out.write(json.toByteArray(Charsets.UTF_8))
-                    } ?: error("无法打开目标文件写入流")
-                    "已备份 ${all.size} 条打卡记录与全部设置"
-                }.getOrElse { "JSON 备份导出失败：${it.message}" }
+                    } ?: error("无法写入目标文件")
+                    "已备份 ${all.size} 条打卡记录与配置"
+                }.getOrElse { "JSON 备份失败：${it.message}" }
             }
-            feedbackMessage = message
+            onShowMessage(message)
         }
     }
 
@@ -174,30 +168,22 @@ fun SettingsScreen(
     ) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch {
-            val outcome = withContext(Dispatchers.IO) {
-                val jsonText = runCatching {
+            val text = withContext(Dispatchers.IO) {
+                runCatching {
                     context.contentResolver.openInputStream(uri)?.use { input ->
                         input.bufferedReader(Charsets.UTF_8).readText()
                     } ?: error("无法读取备份文件")
-                }.getOrElse {
-                    return@withContext RestoreOutcome.Failure("读取文件失败：${it.message}")
-                }
-                DataPortability.restoreBackup(
-                    jsonText = jsonText,
-                    target = repository,
-                    overwriteSettings = overwriteSettingsOnRestore,
-                )
+                }.getOrNull()
             }
-            when (outcome) {
-                is RestoreOutcome.Success -> {
-                    val res = outcome.result
-                    val latestSettings = repository.getOrCreateSettings()
-                    MonitorScheduler.syncSchedule(context, latestSettings, repository)
-                    restoreDialogMessage =
-                        "恢复成功：\n• 新增打卡记录：${res.insertedCount} 条\n• 跳过重复记录：${res.skippedCount} 条\n• 恢复配置：${if (res.settingsRestored) "已覆盖" else "保持原配置"}\n• 系统闹钟调度已同步刷新"
-                }
-                is RestoreOutcome.Failure -> {
-                    restoreDialogMessage = "恢复失败：${outcome.message}"
+            if (text == null) {
+                restoreResultDialog = "读取备份文件失败"
+                return@launch
+            }
+            when (val parsed = DataPortability.parseBackupJson(text)) {
+                is BackupParseResult.Error -> restoreResultDialog = "备份校验失败：${parsed.message}"
+                is BackupParseResult.Success -> {
+                    overwriteSettingsOnRestore = true
+                    pendingRestoreJson = text to parsed.payload.checkins.size
                 }
             }
         }
@@ -206,231 +192,531 @@ fun SettingsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(BabyColors.SurfaceBg)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = AppDimens.ScreenHorizontalPadding, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(AppDimens.SectionSpacing),
     ) {
         Text(
-            text = "设置与数据管理",
-            style = MaterialTheme.typography.headlineSmall,
-            fontWeight = FontWeight.Bold,
+            text = "设置",
+            style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp),
         )
 
-        // 1. 基础信息与打卡规则
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                Text(
-                    text = "基础信息与打卡规则",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
+        // 分组 1：日常与规则
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHeader("日常与规则")
+            CleanCard(paddingHorizontal = false) {
+                SettingsListRow(
+                    title = "宝宝与学校",
+                    valueText = "${settings.childEmoji} ${settings.childName} · ${settings.schoolName}",
+                    onClick = { activeDialog = SettingsDialog.PROFILE },
                 )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = childEmoji,
-                        onValueChange = { childEmoji = it },
-                        label = { Text("头像") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.35f),
-                    )
-                    OutlinedTextField(
-                        value = childName,
-                        onValueChange = { childName = it },
-                        label = { Text("宝宝昵称") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.65f),
-                    )
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = schoolName,
-                        onValueChange = { schoolName = it },
-                        label = { Text("学校名称") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.6f),
-                    )
-                    OutlinedTextField(
-                        value = lateThreshold,
-                        onValueChange = { lateThreshold = it },
-                        label = { Text("迟到线 (HH:mm)") },
-                        singleLine = true,
-                        modifier = Modifier.weight(0.4f),
-                    )
-                }
-
-                HorizontalDivider()
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("自动上学监测", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = autoArriveEnabled, onCheckedChange = { autoArriveEnabled = it })
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = arriveStart,
-                        onValueChange = { arriveStart = it },
-                        label = { Text("上学开始") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = arriveEnd,
-                        onValueChange = { arriveEnd = it },
-                        label = { Text("上学结束") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("自动放学监测", style = MaterialTheme.typography.bodyMedium)
-                    Switch(checked = autoLeaveEnabled, onCheckedChange = { autoLeaveEnabled = it })
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = leaveStart,
-                        onValueChange = { leaveStart = it },
-                        label = { Text("放学开始") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = leaveEnd,
-                        onValueChange = { leaveEnd = it },
-                        label = { Text("放学结束") },
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    OutlinedTextField(
-                        value = fenceRadius,
-                        onValueChange = { fenceRadius = it },
-                        label = { Text("半径(m)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = dwellSeconds,
-                        onValueChange = { dwellSeconds = it },
-                        label = { Text("停留(s)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                    OutlinedTextField(
-                        value = minAccuracy,
-                        onValueChange = { minAccuracy = it },
-                        label = { Text("精度上限") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                        singleLine = true,
-                        modifier = Modifier.weight(1f),
-                    )
-                }
-
-                Button(
-                    onClick = {
-                        val validRadius = fenceRadius.trim().toIntOrNull()
-                        val validDwell = dwellSeconds.trim().toIntOrNull()
-                        val validAcc = minAccuracy.trim().toIntOrNull()
-                        if (childName.isBlank() || childEmoji.isBlank() || schoolName.isBlank()) {
-                            feedbackMessage = "宝宝昵称、头像与学校名称不能为空"
-                            return@Button
-                        }
-                        if (validRadius == null || validRadius <= 0 ||
-                            validDwell == null || validDwell < 0 ||
-                            validAcc == null || validAcc <= 0
-                        ) {
-                            feedbackMessage = "围栏半径与精度上限需为正整数，停留秒数不能为负"
-                            return@Button
-                        }
-                        val normalizedTimes = try {
-                            listOf(lateThreshold, arriveStart, arriveEnd, leaveStart, leaveEnd)
-                                .map { TimeUtil.minutesToHm(TimeUtil.hmToMinutes(it)) }
-                        } catch (e: IllegalArgumentException) {
-                            feedbackMessage = e.message
-                            return@Button
-                        }
-
-                        scope.launch {
-                            val updated = settings.copy(
-                                childName = childName.trim(),
-                                childEmoji = childEmoji.trim(),
-                                schoolName = schoolName.trim(),
-                                lateThreshold = normalizedTimes[0],
-                                arriveStart = normalizedTimes[1],
-                                arriveEnd = normalizedTimes[2],
-                                leaveStart = normalizedTimes[3],
-                                leaveEnd = normalizedTimes[4],
-                                autoArriveEnabled = autoArriveEnabled,
-                                autoLeaveEnabled = autoLeaveEnabled,
-                                fenceRadiusM = validRadius,
-                                dwellSeconds = validDwell,
-                                minAccuracyM = validAcc,
-                            )
-                            repository.saveSettings(updated)
-                            MonitorScheduler.syncSchedule(context, updated, repository)
-                            feedbackMessage = "已保存规则设置并同步系统闹钟调度"
-                        }
+                HairlineDivider(modifier = Modifier.padding(horizontal = AppDimens.CardPadding))
+                SettingsListRow(
+                    title = "上学监测",
+                    subtitle = "${settings.arriveStart}–${settings.arriveEnd} · 迟到 ${settings.lateThreshold}",
+                    showChevron = false,
+                    onClick = { activeDialog = SettingsDialog.ARRIVE_RULE },
+                    trailing = {
+                        Switch(
+                            checked = settings.autoArriveEnabled,
+                            onCheckedChange = { enabled ->
+                                persistAndSync(settings.copy(autoArriveEnabled = enabled))
+                            },
+                        )
                     },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("保存基础与监测规则")
-                }
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = AppDimens.CardPadding))
+                SettingsListRow(
+                    title = "放学监测",
+                    subtitle = "${settings.leaveStart}–${settings.leaveEnd}",
+                    showChevron = false,
+                    onClick = { activeDialog = SettingsDialog.LEAVE_RULE },
+                    trailing = {
+                        Switch(
+                            checked = settings.autoLeaveEnabled,
+                            onCheckedChange = { enabled ->
+                                persistAndSync(settings.copy(autoLeaveEnabled = enabled))
+                            },
+                        )
+                    },
+                )
             }
         }
 
-        // 2. 学校位置设置（复用 W2 采点与多坐标系转 WGS-84）
-        Card(modifier = Modifier.fillMaxWidth()) {
+        // 分组 2：学校地理围栏
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHeader("学校地理围栏")
+            CleanCard(paddingHorizontal = false) {
+                val configured = settings.schoolLat != null && settings.schoolLng != null
+                SettingsListRow(
+                    title = "学校位置与参数",
+                    valueText = if (configured) {
+                        "已设置 · ${settings.fenceRadiusM}m · ${settings.dwellSeconds}s"
+                    } else {
+                        "未设置"
+                    },
+                    valueColor = if (configured) BabyColors.TextSecondary else BabyColors.Warning,
+                    onClick = { activeDialog = SettingsDialog.GEOFENCE },
+                )
+            }
+        }
+
+        // 分组 3：后台与诊断
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHeader("后台与诊断")
+            CleanCard(paddingHorizontal = false) {
+                SettingsListRow(
+                    title = "后台运行与权限自检",
+                    valueText = if (missingPermCount == 0) "已就绪" else "待配置 $missingPermCount 项",
+                    valueColor = if (missingPermCount == 0) BabyColors.Primary else BabyColors.Warning,
+                    onClick = onOpenPermissionGuide,
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = AppDimens.CardPadding))
+                SettingsListRow(
+                    title = "实时定位诊断",
+                    onClick = onOpenLocationDebug,
+                )
+            }
+        }
+
+        // 分组 4：数据管理
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionHeader("数据管理")
+            CleanCard(paddingHorizontal = false) {
+                SettingsListRow(
+                    title = "导出 CSV（Excel 可读）",
+                    onClick = {
+                        val dateTag = LocalDate.now(TimeUtil.DEFAULT_ZONE)
+                            .format(DateTimeFormatter.BASIC_ISO_DATE)
+                        exportCsvLauncher.launch("babycheckin_$dateTag.csv")
+                    },
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = AppDimens.CardPadding))
+                SettingsListRow(
+                    title = "导出 JSON 备份",
+                    onClick = {
+                        val dateTag = LocalDate.now(TimeUtil.DEFAULT_ZONE)
+                            .format(DateTimeFormatter.BASIC_ISO_DATE)
+                        exportJsonLauncher.launch("babycheckin_backup_$dateTag.json")
+                    },
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = AppDimens.CardPadding))
+                SettingsListRow(
+                    title = "从 JSON 备份恢复",
+                    onClick = {
+                        importJsonLauncher.launch(
+                            arrayOf("application/json", "text/plain", "*/*"),
+                        )
+                    },
+                )
+            }
+        }
+
+        Spacer(modifier = Modifier.height(8.dp))
+    }
+
+    when (activeDialog) {
+        SettingsDialog.PROFILE -> ProfileEditDialog(
+            settings = settings,
+            onDismiss = { activeDialog = SettingsDialog.NONE },
+            onSave = { updated ->
+                activeDialog = SettingsDialog.NONE
+                persistAndSync(updated)
+            },
+        )
+        SettingsDialog.ARRIVE_RULE -> ArriveRuleDialog(
+            settings = settings,
+            onDismiss = { activeDialog = SettingsDialog.NONE },
+            onSave = { updated ->
+                activeDialog = SettingsDialog.NONE
+                persistAndSync(updated)
+            },
+        )
+        SettingsDialog.LEAVE_RULE -> LeaveRuleDialog(
+            settings = settings,
+            onDismiss = { activeDialog = SettingsDialog.NONE },
+            onSave = { updated ->
+                activeDialog = SettingsDialog.NONE
+                persistAndSync(updated)
+            },
+        )
+        SettingsDialog.GEOFENCE -> GeofenceConfigDialog(
+            settings = settings,
+            onDismiss = { activeDialog = SettingsDialog.NONE },
+            onSave = { updated ->
+                activeDialog = SettingsDialog.NONE
+                persistAndSync(updated)
+            },
+        )
+        SettingsDialog.NONE -> Unit
+    }
+
+    pendingRestoreJson?.let { (jsonText, recordCount) ->
+        AlertDialog(
+            onDismissRequest = { pendingRestoreJson = null },
+            containerColor = BabyColors.CardBg,
+            shape = RoundedCornerShape(AppDimens.CardCorner),
+            title = { Text("恢复备份") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(
+                        text = "检测到 $recordCount 条打卡记录，将按日期与类型幂等合并（不覆写既有打卡）。",
+                        color = BabyColors.TextSecondary,
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("同时恢复系统设置", style = MaterialTheme.typography.bodyMedium)
+                        Switch(
+                            checked = overwriteSettingsOnRestore,
+                            onCheckedChange = { overwriteSettingsOnRestore = it },
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingRestoreJson = null
+                        scope.launch {
+                            val outcome = withContext(Dispatchers.IO) {
+                                DataPortability.restoreBackup(
+                                    jsonText = jsonText,
+                                    target = repository,
+                                    overwriteSettings = overwriteSettingsOnRestore,
+                                )
+                            }
+                            when (outcome) {
+                                is RestoreOutcome.Success -> {
+                                    val res = outcome.result
+                                    val latest = repository.getOrCreateSettings()
+                                    MonitorScheduler.syncSchedule(context, latest, repository)
+                                    restoreResultDialog =
+                                        "恢复完成：新增 ${res.insertedCount} 条，跳过重复 ${res.skippedCount} 条，设置${if (res.settingsRestored) "已覆盖" else "保持不变"}，调度已同步。"
+                                }
+                                is RestoreOutcome.Failure -> {
+                                    restoreResultDialog = "恢复失败：${outcome.message}"
+                                }
+                            }
+                        }
+                    },
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                ) {
+                    Text("开始恢复")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { pendingRestoreJson = null }) {
+                    Text("取消", color = BabyColors.TextSecondary)
+                }
+            },
+        )
+    }
+
+    restoreResultDialog?.let { msg ->
+        AlertDialog(
+            onDismissRequest = { restoreResultDialog = null },
+            containerColor = BabyColors.CardBg,
+            shape = RoundedCornerShape(AppDimens.CardCorner),
+            title = { Text("恢复结果") },
+            text = { Text(msg) },
+            confirmButton = {
+                Button(
+                    onClick = { restoreResultDialog = null },
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                ) {
+                    Text("知道了")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun ProfileEditDialog(
+    settings: AppSettingsEntity,
+    onDismiss: () -> Unit,
+    onSave: (AppSettingsEntity) -> Unit,
+) {
+    var emoji by remember { mutableStateOf(settings.childEmoji) }
+    var name by remember { mutableStateOf(settings.childName) }
+    var school by remember { mutableStateOf(settings.schoolName) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BabyColors.CardBg,
+        shape = RoundedCornerShape(AppDimens.CardCorner),
+        title = { Text("宝宝与学校") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = emoji,
+                    onValueChange = { emoji = it },
+                    label = { Text("头像 Emoji") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it },
+                    label = { Text("宝宝昵称") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = school,
+                    onValueChange = { school = it },
+                    label = { Text("学校名称") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Text(error!!, color = BabyColors.Danger, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    if (emoji.isBlank() || name.isBlank() || school.isBlank()) {
+                        error = "三项均不能为空"
+                        return@Button
+                    }
+                    onSave(
+                        settings.copy(
+                            childEmoji = emoji.trim(),
+                            childName = name.trim(),
+                            schoolName = school.trim(),
+                        ),
+                    )
+                },
+                shape = RoundedCornerShape(AppDimens.ButtonCorner),
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = BabyColors.TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun ArriveRuleDialog(
+    settings: AppSettingsEntity,
+    onDismiss: () -> Unit,
+    onSave: (AppSettingsEntity) -> Unit,
+) {
+    var start by remember { mutableStateOf(settings.arriveStart) }
+    var end by remember { mutableStateOf(settings.arriveEnd) }
+    var late by remember { mutableStateOf(settings.lateThreshold) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BabyColors.CardBg,
+        shape = RoundedCornerShape(AppDimens.CardCorner),
+        title = { Text("上学时段与迟到线") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = start,
+                    onValueChange = { start = it },
+                    label = { Text("开始时间 (HH:mm)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = end,
+                    onValueChange = { end = it },
+                    label = { Text("结束时间 (HH:mm)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = late,
+                    onValueChange = { late = it },
+                    label = { Text("迟到阈值 (HH:mm)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Text(error!!, color = BabyColors.Danger, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val normalized = try {
+                        listOf(start, end, late).map { TimeUtil.minutesToHm(TimeUtil.hmToMinutes(it)) }
+                    } catch (e: IllegalArgumentException) {
+                        error = e.message
+                        return@Button
+                    }
+                    onSave(
+                        settings.copy(
+                            arriveStart = normalized[0],
+                            arriveEnd = normalized[1],
+                            lateThreshold = normalized[2],
+                        ),
+                    )
+                },
+                shape = RoundedCornerShape(AppDimens.ButtonCorner),
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = BabyColors.TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun LeaveRuleDialog(
+    settings: AppSettingsEntity,
+    onDismiss: () -> Unit,
+    onSave: (AppSettingsEntity) -> Unit,
+) {
+    var start by remember { mutableStateOf(settings.leaveStart) }
+    var end by remember { mutableStateOf(settings.leaveEnd) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BabyColors.CardBg,
+        shape = RoundedCornerShape(AppDimens.CardCorner),
+        title = { Text("放学时段") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = start,
+                    onValueChange = { start = it },
+                    label = { Text("开始时间 (HH:mm)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                OutlinedTextField(
+                    value = end,
+                    onValueChange = { end = it },
+                    label = { Text("结束时间 (HH:mm)") },
+                    singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                if (error != null) {
+                    Text(error!!, color = BabyColors.Danger, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val normalized = try {
+                        listOf(start, end).map { TimeUtil.minutesToHm(TimeUtil.hmToMinutes(it)) }
+                    } catch (e: IllegalArgumentException) {
+                        error = e.message
+                        return@Button
+                    }
+                    onSave(
+                        settings.copy(
+                            leaveStart = normalized[0],
+                            leaveEnd = normalized[1],
+                        ),
+                    )
+                },
+                shape = RoundedCornerShape(AppDimens.ButtonCorner),
+            ) {
+                Text("保存")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = BabyColors.TextSecondary)
+            }
+        },
+    )
+}
+
+@Composable
+private fun GeofenceConfigDialog(
+    settings: AppSettingsEntity,
+    onDismiss: () -> Unit,
+    onSave: (AppSettingsEntity) -> Unit,
+) {
+    val context = LocalContext.current
+    val tracker = remember(context) { NativeLocationTracker(context) }
+    val currentSample by tracker.currentSample.collectAsState()
+    val isTracking by tracker.isTracking.collectAsState()
+
+    var showManualCoord by remember { mutableStateOf(false) }
+    var coordSystem by remember { mutableStateOf(CoordSystem.WGS84) }
+    var latInput by remember { mutableStateOf(settings.schoolLat?.let { formatCoord(it) } ?: "") }
+    var lngInput by remember { mutableStateOf(settings.schoolLng?.let { formatCoord(it) } ?: "") }
+    var radiusInput by remember { mutableStateOf(settings.fenceRadiusM.toString()) }
+    var dwellInput by remember { mutableStateOf(settings.dwellSeconds.toString()) }
+    var accInput by remember { mutableStateOf(settings.minAccuracyM.toString()) }
+    var statusTip by remember { mutableStateOf<String?>(null) }
+
+    val permLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions(),
+    ) {
+        if (tracker.hasAnyLocationPermission()) {
+            tracker.start()
+            statusTip = "定位已开启，等待首个有效定位点..."
+        } else {
+            statusTip = "未授予位置权限"
+        }
+    }
+
+    DisposableEffect(tracker) {
+        if (tracker.hasAnyLocationPermission()) {
+            tracker.start()
+        }
+        onDispose { tracker.stop() }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BabyColors.CardBg,
+        shape = RoundedCornerShape(AppDimens.CardCorner),
+        title = { Text("学校位置与围栏参数") },
+        text = {
             Column(
-                modifier = Modifier.padding(14.dp),
+                modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 Text(
-                    text = "学校位置（WGS-84 存储）",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = if (settings.schoolLat != null && settings.schoolLng != null) {
-                        "当前已保存：${formatCoord(settings.schoolLat!!)}, ${formatCoord(settings.schoolLng!!)}"
+                    text = if (latInput.isNotBlank() && lngInput.isNotBlank()) {
+                        "当前坐标 (WGS-84)：$latInput, $lngInput"
                     } else {
-                        "当前未设置学校坐标"
+                        "尚未设置学校坐标"
                     },
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
+                    color = BabyColors.TextSecondary,
                 )
 
                 Button(
                     onClick = {
                         if (!tracker.hasAnyLocationPermission()) {
-                            locationPermissionLauncher.launch(
+                            permLauncher.launch(
                                 arrayOf(
                                     Manifest.permission.ACCESS_FINE_LOCATION,
                                     Manifest.permission.ACCESS_COARSE_LOCATION,
@@ -438,48 +724,77 @@ fun SettingsScreen(
                             )
                             return@Button
                         }
-                        if (!isTracking) {
-                            tracker.start()
-                        }
+                        if (!isTracking) tracker.start()
                         val sample = currentSample
                         if (sample == null) {
-                            feedbackMessage = "正在获取当前定位，请几秒后再次点击保存"
+                            statusTip = "正在定位中，请稍候几秒再试"
                         } else {
-                            scope.launch {
-                                val updated = settings.copy(
-                                    schoolLat = sample.lat,
-                                    schoolLng = sample.lng,
-                                )
-                                repository.saveSettings(updated)
-                                MonitorScheduler.syncSchedule(context, updated, repository)
-                                tracker.stop()
-                                coordSystem = CoordSystem.WGS84
-                                feedbackMessage = "已设为当前定位（WGS-84 零偏移）并同步调度"
-                            }
+                            coordSystem = CoordSystem.WGS84
+                            latInput = formatCoord(sample.lat)
+                            lngInput = formatCoord(sample.lng)
+                            statusTip = "已采集当前定位 (±${sample.accuracyM.toInt()}m)，点击下方保存生效"
                         }
                     },
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text(
                         if (currentSample != null) {
                             "一键将当前定位设为学校位置 (±${currentSample!!.accuracyM.toInt()}m)"
                         } else {
-                            "获取当前定位并设为学校位置"
+                            "一键将当前定位设为学校位置（WGS-84）"
                         },
                     )
                 }
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    CoordSystem.entries.forEach { sys ->
-                        FilterChip(
-                            selected = coordSystem == sys,
-                            onClick = { coordSystem = sys },
-                            label = { Text(sys.label, maxLines = 1) },
+                TextButton(onClick = { showManualCoord = !showManualCoord }) {
+                    Text(
+                        text = if (showManualCoord) "收起手动坐标输入 ▴" else "手动输入坐标（WGS-84 / GCJ-02 / BD-09） ▾",
+                        color = BabyColors.Primary,
+                    )
+                }
+
+                if (showManualCoord) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        CoordSystem.entries.forEach { sys ->
+                            FilterChip(
+                                selected = coordSystem == sys,
+                                onClick = { coordSystem = sys },
+                                label = { Text(sys.label, maxLines = 1) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = BabyColors.PrimarySoft,
+                                    selectedLabelColor = BabyColors.Primary,
+                                ),
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedTextField(
+                            value = latInput,
+                            onValueChange = { latInput = it },
+                            label = { Text("纬度") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                            modifier = Modifier.weight(1f),
+                        )
+                        OutlinedTextField(
+                            value = lngInput,
+                            onValueChange = { lngInput = it },
+                            label = { Text("经度") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -489,165 +804,119 @@ fun SettingsScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     OutlinedTextField(
-                        value = latInput,
-                        onValueChange = { latInput = it },
-                        label = { Text("纬度") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        value = radiusInput,
+                        onValueChange = { radiusInput = it },
+                        label = { Text("半径(m)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
+                        shape = RoundedCornerShape(AppDimens.ButtonCorner),
                         modifier = Modifier.weight(1f),
                     )
                     OutlinedTextField(
-                        value = lngInput,
-                        onValueChange = { lngInput = it },
-                        label = { Text("经度") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        value = dwellInput,
+                        onValueChange = { dwellInput = it },
+                        label = { Text("停留(s)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         singleLine = true,
+                        shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                        modifier = Modifier.weight(1f),
+                    )
+                    OutlinedTextField(
+                        value = accInput,
+                        onValueChange = { accInput = it },
+                        label = { Text("精度") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = RoundedCornerShape(AppDimens.ButtonCorner),
                         modifier = Modifier.weight(1f),
                     )
                 }
 
-                OutlinedButton(
-                    onClick = {
+                if (statusTip != null) {
+                    Text(
+                        text = statusTip!!,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BabyColors.Primary,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    val radius = radiusInput.trim().toIntOrNull()
+                    val dwell = dwellInput.trim().toIntOrNull()
+                    val acc = accInput.trim().toIntOrNull()
+                    if (radius == null || radius <= 0 ||
+                        dwell == null || dwell < 0 ||
+                        acc == null || acc <= 0
+                    ) {
+                        statusTip = "围栏参数无效：请填正整数"
+                        return@Button
+                    }
+
+                    val finalWgs = if (latInput.isNotBlank() || lngInput.isNotBlank()) {
                         val lat = latInput.trim().toDoubleOrNull()
                         val lng = lngInput.trim().toDoubleOrNull()
                         if (lat == null || lng == null || lat !in -90.0..90.0 || lng !in -180.0..180.0) {
-                            feedbackMessage = "请输入合法的经纬度数值"
-                            return@OutlinedButton
+                            statusTip = "经纬度格式或范围不合法"
+                            return@Button
                         }
-                        val wgs = CoordTransform.toWgs84(lat, lng, coordSystem)
-                        scope.launch {
-                            val updated = settings.copy(schoolLat = wgs.lat, schoolLng = wgs.lng)
-                            repository.saveSettings(updated)
-                            MonitorScheduler.syncSchedule(context, updated, repository)
-                            feedbackMessage = "已保存学校坐标（${coordSystem.label} -> WGS-84: ${formatCoord(wgs.lat)}, ${formatCoord(wgs.lng)}）"
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("保存手动学校坐标")
-                }
-            }
-        }
+                        CoordTransform.toWgs84(lat, lng, coordSystem)
+                    } else {
+                        null
+                    }
 
-        // 3. 数据导出与备份恢复（SAF）
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Text(
-                    text = "数据导出与全量备份",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Button(
-                    onClick = {
-                        val dateTag = LocalDate.now(TimeUtil.DEFAULT_ZONE)
-                            .format(DateTimeFormatter.BASIC_ISO_DATE)
-                        exportCsvLauncher.launch("babycheckin_$dateTag.csv")
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("导出 CSV（Excel 可直接打开）")
-                }
-                OutlinedButton(
-                    onClick = {
-                        val dateTag = LocalDate.now(TimeUtil.DEFAULT_ZONE)
-                            .format(DateTimeFormatter.BASIC_ISO_DATE)
-                        exportJsonLauncher.launch("babycheckin_backup_$dateTag.json")
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("导出 JSON 全量备份")
-                }
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("恢复时覆盖当前设置", style = MaterialTheme.typography.bodySmall)
-                    Switch(
-                        checked = overwriteSettingsOnRestore,
-                        onCheckedChange = { overwriteSettingsOnRestore = it },
+                    onSave(
+                        settings.copy(
+                            schoolLat = finalWgs?.lat ?: settings.schoolLat,
+                            schoolLng = finalWgs?.lng ?: settings.schoolLng,
+                            fenceRadiusM = radius,
+                            dwellSeconds = dwell,
+                            minAccuracyM = acc,
+                        ),
                     )
-                }
-                OutlinedButton(
-                    onClick = {
-                        importJsonLauncher.launch(
-                            arrayOf("application/json", "text/plain", "*/*"),
-                        )
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                ) {
-                    Text("从 JSON 备份恢复（按天/类型幂等合并）")
-                }
-            }
-        }
-
-        // 4. 工具与诊断入口
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            ),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                },
+                shape = RoundedCornerShape(AppDimens.ButtonCorner),
             ) {
-                Text(
-                    text = "工具与后台诊断",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenLocationDebug() }
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("实时定位诊断与实地采点", style = MaterialTheme.typography.bodyMedium)
-                    Text("进入 ›", color = MaterialTheme.colorScheme.primary)
-                }
-                HorizontalDivider()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onOpenPermissionGuide() }
-                        .padding(vertical = 8.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("后台监测与 OriginOS 权限自检", style = MaterialTheme.typography.bodyMedium)
-                    Text("进入 ›", color = MaterialTheme.colorScheme.primary)
-                }
+                Text("保存")
             }
-        }
+        },
+        dismissButton = {
+            OutlinedButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(AppDimens.ButtonCorner),
+            ) {
+                Text("取消", color = BabyColors.TextSecondary)
+            }
+        },
+    )
+}
 
-        if (feedbackMessage != null) {
-            Text(
-                text = feedbackMessage!!,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        }
-
-        Spacer(modifier = Modifier.height(12.dp))
+private fun countMissingPermissions(context: Context): Int {
+    var missing = 0
+    if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) !=
+        PackageManager.PERMISSION_GRANTED
+    ) {
+        missing++
     }
-
-    restoreDialogMessage?.let { msg ->
-        AlertDialog(
-            onDismissRequest = { restoreDialogMessage = null },
-            title = { Text("备份恢复结果") },
-            text = { Text(msg) },
-            confirmButton = {
-                Button(onClick = { restoreDialogMessage = null }) {
-                    Text("知道了")
-                }
-            },
-        )
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) !=
+        PackageManager.PERMISSION_GRANTED
+    ) {
+        missing++
     }
+    if (!CheckinNotificationHelper.hasNotificationPermission(context)) {
+        missing++
+    }
+    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
+    if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
+        missing++
+    }
+    if (!MonitorScheduler.canScheduleExactAlarms(context)) {
+        missing++
+    }
+    return missing
 }
 
 private fun formatCoord(value: Double): String = String.format(Locale.US, "%.6f", value)

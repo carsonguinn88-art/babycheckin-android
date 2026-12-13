@@ -1,7 +1,9 @@
 package com.babycheckin.app.ui.stats
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -10,13 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -27,10 +25,13 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.babycheckin.app.data.db.AppSettingsEntity
 import com.babycheckin.app.data.db.CheckinEntity
 import com.babycheckin.app.data.repository.CheckinRepository
@@ -40,6 +41,11 @@ import com.babycheckin.app.domain.CheckinResult
 import com.babycheckin.app.domain.StatsEngine
 import com.babycheckin.app.domain.TimeUtil
 import com.babycheckin.app.service.MonitorScheduler
+import com.babycheckin.app.ui.theme.AppDimens
+import com.babycheckin.app.ui.theme.BabyColors
+import com.babycheckin.app.ui.theme.CleanCard
+import com.babycheckin.app.ui.theme.HairlineDivider
+import com.babycheckin.app.ui.theme.StatusPill
 import com.babycheckin.app.ui.today.CheckinBackfillDialog
 import com.babycheckin.app.ui.today.CheckinEditDialog
 import kotlinx.coroutines.launch
@@ -50,6 +56,7 @@ import java.time.YearMonth
 @Composable
 fun StatsScreen(
     repository: CheckinRepository,
+    onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -73,215 +80,245 @@ fun StatsScreen(
             .sortedByDescending { it.key }
     }
 
-    var showBackfillDialog by remember { mutableStateOf(false) }
+    var backfillTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
     var editingRecord by remember { mutableStateOf<CheckinEntity?>(null) }
-    var feedbackMessage by remember { mutableStateOf<String?>(null) }
 
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(BabyColors.SurfaceBg)
             .verticalScroll(rememberScrollState())
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .padding(horizontal = AppDimens.ScreenHorizontalPadding, vertical = 20.dp),
+        verticalArrangement = Arrangement.spacedBy(AppDimens.SectionSpacing),
     ) {
-        // 顶部标题与补录按钮
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = "月度统计与补录",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-            )
-            Button(onClick = { showBackfillDialog = true }) {
-                Text("+ 补录打卡")
-            }
-        }
-
-        // 月份切换器
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            OutlinedButton(onClick = { currentMonth = currentMonth.minusMonths(1) }) {
-                Text("<")
-            }
-            Text(
-                text = "${currentMonth.year}年${currentMonth.monthValue}月",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-            )
-            OutlinedButton(onClick = { currentMonth = currentMonth.plusMonths(1) }) {
-                Text(">")
-            }
-        }
-
-        // 汇总卡片
-        Card(
-            modifier = Modifier.fillMaxWidth(),
-            colors = CardDefaults.cardColors(
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
-            ),
-        ) {
-            Column(
-                modifier = Modifier.padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+        // 1. 顶部栏：居中极简月份切换 + 右侧轻量 + 补录胶囊
+        Box(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.align(Alignment.Center),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    StatCell("完整打卡", "${stats.completeDays} 天", Modifier.weight(1f))
-                    StatCell("迟到次数", "${stats.lateCount} 次", Modifier.weight(1f))
-                    StatCell("缺卡天数", "${stats.missingDates.size} 天", Modifier.weight(1f))
-                }
-                HorizontalDivider()
-                Row(modifier = Modifier.fillMaxWidth()) {
-                    StatCell("平均到校", stats.avgArriveHm ?: "--", Modifier.weight(1f))
-                    StatCell("平均离校", stats.avgLeaveHm ?: "--", Modifier.weight(1f))
-                    StatCell("平均在园", formatDuration(stats.avgSchoolMinutes), Modifier.weight(1f))
-                }
+                Text(
+                    text = "‹",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = BabyColors.TextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { currentMonth = currentMonth.minusMonths(1) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
+                Text(
+                    text = "${currentMonth.year}年${currentMonth.monthValue}月",
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontFeatureSettings = "tnum",
+                    ),
+                )
+                Text(
+                    text = "›",
+                    style = MaterialTheme.typography.headlineSmall,
+                    color = BabyColors.TextSecondary,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { currentMonth = currentMonth.plusMonths(1) }
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
+                )
             }
-        }
 
-        if (feedbackMessage != null) {
-            Text(
-                text = feedbackMessage!!,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.primary,
+            StatusPill(
+                text = "+ 补录",
+                textColor = BabyColors.Primary,
+                bgColor = BabyColors.PrimarySoft,
+                modifier = Modifier.align(Alignment.CenterEnd),
+                onClick = {
+                    val today = TimeUtil.localDateOf(System.currentTimeMillis())
+                    val initialDate = if (today.startsWith(monthKey)) today else "$monthKey-01"
+                    backfillTarget = initialDate to CheckinEntity.KIND_ARRIVE
+                },
             )
         }
 
-        Text(
-            text = "每日明细（共 ${groupedByDate.size} 天有记录）",
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-        )
+        // 2. 月度汇总卡（单卡收敛）
+        CleanCard {
+            Row(modifier = Modifier.fillMaxWidth()) {
+                PrimaryMetricCell(
+                    value = "${stats.completeDays} 天",
+                    label = "完整天数",
+                    valueColor = BabyColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                PrimaryMetricCell(
+                    value = "${stats.lateCount} 次",
+                    label = "迟到次数",
+                    valueColor = if (stats.lateCount > 0) BabyColors.Warning else BabyColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+                PrimaryMetricCell(
+                    value = stats.avgArriveHm ?: "--",
+                    label = "平均到校",
+                    valueColor = BabyColors.TextPrimary,
+                    modifier = Modifier.weight(1f),
+                )
+            }
 
+            Spacer(modifier = Modifier.height(14.dp))
+            HairlineDivider()
+            Spacer(modifier = Modifier.height(12.dp))
+
+            Text(
+                text = "平均离校 ${stats.avgLeaveHm ?: "--"}  ·  平均在园 ${formatDuration(stats.avgSchoolMinutes)}  ·  缺卡 ${stats.missingDates.size} 天",
+                style = MaterialTheme.typography.bodySmall.copy(
+                    fontFeatureSettings = "tnum",
+                ),
+                color = BabyColors.TextSecondary,
+            )
+        }
+
+        // 3. 每日明细（紧凑时间轴列表合并单卡）
         if (groupedByDate.isEmpty()) {
-            Card(modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 48.dp),
+                contentAlignment = Alignment.Center,
+            ) {
                 Text(
-                    text = "本月暂无打卡记录，点击右上角「+ 补录打卡」可补填历史记录",
+                    text = "本月暂无打卡记录",
                     style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
+                    color = BabyColors.TextSecondary,
                 )
             }
         } else {
             val thresholdMins = TimeUtil.hmToMinutes(settings.lateThreshold)
-            groupedByDate.forEach { (dateStr, dayList) ->
-                val arrive = dayList.firstOrNull { it.kind == CheckinEntity.KIND_ARRIVE }
-                val leave = dayList.firstOrNull { it.kind == CheckinEntity.KIND_LEAVE }
-                val arriveLate = arrive != null && TimeUtil.hmToMinutes(arrive.localTime) > thresholdMins
-                val durationMin = if (arrive != null && leave != null) {
-                    val gap = TimeUtil.hmToMinutes(leave.localTime) - TimeUtil.hmToMinutes(arrive.localTime)
-                    gap.takeIf { it > 0 }
-                } else {
-                    null
-                }
-                val isIncomplete = (arrive == null) xor (leave == null)
+            CleanCard(paddingHorizontal = false) {
+                groupedByDate.forEachIndexed { idx, (dateStr, dayList) ->
+                    if (idx > 0) {
+                        HairlineDivider(
+                            modifier = Modifier.padding(horizontal = AppDimens.CardPadding),
+                        )
+                    }
+                    val arrive = dayList.firstOrNull { it.kind == CheckinEntity.KIND_ARRIVE }
+                    val leave = dayList.firstOrNull { it.kind == CheckinEntity.KIND_LEAVE }
+                    val arriveLate = arrive != null &&
+                        TimeUtil.hmToMinutes(arrive.localTime) > thresholdMins
+                    val notes = listOfNotNull(arrive?.note, leave?.note)
 
-                Card(modifier = Modifier.fillMaxWidth()) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                when {
+                                    arrive != null -> editingRecord = arrive
+                                    leave != null -> editingRecord = leave
+                                }
+                            }
+                            .padding(horizontal = AppDimens.CardPadding, vertical = 14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(
-                                text = "$dateStr ${weekdayLabel(dateStr)}",
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.Bold,
-                            )
-                            Text(
-                                text = when {
-                                    isIncomplete -> "缺卡"
-                                    durationMin != null -> "在园 ${formatDuration(durationMin)}"
-                                    else -> "完整"
-                                },
-                                style = MaterialTheme.typography.labelMedium,
-                                color = if (isIncomplete) Color(0xFFEF6C00) else MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        ) {
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .let { m -> if (arrive != null) m.clickable { editingRecord = arrive } else m },
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Text(
-                                    text = "上学到校",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = formatMonthDay(dateStr),
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Medium,
+                                        fontFeatureSettings = "tnum",
+                                    ),
                                 )
                                 Text(
-                                    text = when {
-                                        arrive == null -> "缺上学卡"
-                                        arriveLate -> "${arrive.localTime} (迟到)"
-                                        else -> arrive.localTime
-                                    },
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold,
+                                    text = weekdayLabel(dateStr),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BabyColors.TextSecondary,
+                                )
+                            }
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = arrive?.localTime ?: "--:--",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
                                     color = when {
-                                        arrive == null -> Color(0xFFEF6C00)
-                                        arriveLate -> Color(0xFFD84315)
-                                        else -> MaterialTheme.colorScheme.onSurface
+                                        arrive == null -> BabyColors.TextSecondary.copy(alpha = 0.45f)
+                                        arriveLate -> BabyColors.Warning
+                                        else -> BabyColors.TextPrimary
                                     },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            if (arrive != null) {
+                                                editingRecord = arrive
+                                            } else {
+                                                backfillTarget = dateStr to CheckinEntity.KIND_ARRIVE
+                                            }
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
                                 )
-                            }
 
-                            Column(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .let { m -> if (leave != null) m.clickable { editingRecord = leave } else m },
-                            ) {
                                 Text(
-                                    text = "放学离校",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    text = "→",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BabyColors.TextSecondary,
                                 )
+
                                 Text(
-                                    text = leave?.localTime ?: "缺放学卡",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (leave == null) Color(0xFFEF6C00) else MaterialTheme.colorScheme.onSurface,
+                                    text = leave?.localTime ?: "--:--",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontFeatureSettings = "tnum",
+                                    ),
+                                    color = if (leave == null) {
+                                        BabyColors.TextSecondary.copy(alpha = 0.45f)
+                                    } else {
+                                        BabyColors.TextPrimary
+                                    },
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(6.dp))
+                                        .clickable {
+                                            if (leave != null) {
+                                                editingRecord = leave
+                                            } else {
+                                                backfillTarget = dateStr to CheckinEntity.KIND_LEAVE
+                                            }
+                                        }
+                                        .padding(horizontal = 4.dp, vertical = 2.dp),
                                 )
                             }
                         }
 
-                        val notes = listOfNotNull(
-                            arrive?.note?.let { "上学: $it" },
-                            leave?.note?.let { "放学: $it" },
-                        )
                         if (notes.isNotEmpty()) {
                             Text(
-                                text = notes.joinToString(" | "),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                text = notes.joinToString(" · "),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = BabyColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     }
                 }
             }
         }
-
-        Spacer(modifier = Modifier.height(12.dp))
     }
 
-    if (showBackfillDialog) {
-        val defaultDate = TimeUtil.localDateOf(System.currentTimeMillis())
+    backfillTarget?.let { (dateStr, defaultKind) ->
         CheckinBackfillDialog(
-            initialDate = defaultDate,
-            onDismiss = { showBackfillDialog = false },
+            initialDate = dateStr,
+            initialKind = defaultKind,
+            onDismiss = { backfillTarget = null },
             onSubmit = { occurredMillis, kind, note ->
-                showBackfillDialog = false
+                backfillTarget = null
                 scope.launch {
                     val res = checkinEngine.recordCheckin(
                         CheckinRequest(
@@ -295,19 +332,17 @@ fun StatsScreen(
                     )
                     when (res) {
                         is CheckinResult.Success -> {
-                            feedbackMessage = if (res.created) {
-                                "补录成功：${res.checkin.localDate} ${res.checkin.localTime}"
-                            } else {
-                                "${res.checkin.localDate} 已有同类型记录（${res.checkin.localTime}，未覆盖）"
-                            }
+                            onShowMessage(
+                                if (res.created) {
+                                    "已补录 ${res.checkin.localDate} ${res.checkin.localTime}"
+                                } else {
+                                    "${res.checkin.localDate} 已有同类型记录（${res.checkin.localTime}）"
+                                },
+                            )
                             MonitorScheduler.syncSchedule(context, settings, repository)
                         }
-                        is CheckinResult.OutsideWindow -> {
-                            feedbackMessage = "未预期的时段拦截"
-                        }
-                        is CheckinResult.InvalidInput -> {
-                            feedbackMessage = res.reason
-                        }
+                        is CheckinResult.OutsideWindow -> onShowMessage("时段校验异常")
+                        is CheckinResult.InvalidInput -> onShowMessage(res.reason)
                     }
                 }
             },
@@ -322,14 +357,14 @@ fun StatsScreen(
                 scope.launch {
                     repository.updateCheckin(updated)
                     editingRecord = null
-                    feedbackMessage = "已更新 ${updated.localDate} 记录为 ${updated.localTime}"
+                    onShowMessage("已更新 ${updated.localDate} 为 ${updated.localTime}")
                 }
             },
             onDelete = { id ->
                 scope.launch {
                     repository.deleteCheckin(id)
                     editingRecord = null
-                    feedbackMessage = "已删除记录"
+                    onShowMessage("已删除记录")
                     MonitorScheduler.syncSchedule(context, settings, repository)
                 }
             },
@@ -338,26 +373,42 @@ fun StatsScreen(
 }
 
 @Composable
-private fun StatCell(label: String, value: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+private fun PrimaryMetricCell(
+    value: String,
+    label: String,
+    valueColor: Color,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
         Text(
             text = value,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.Bold,
+            style = MaterialTheme.typography.headlineSmall.copy(
+                fontSize = 22.sp,
+                fontWeight = FontWeight.Bold,
+                fontFeatureSettings = "tnum",
+            ),
+            color = valueColor,
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = BabyColors.TextSecondary,
         )
     }
 }
 
 private fun formatDuration(minutes: Int): String {
-    if (minutes <= 0) return "0m"
+    if (minutes <= 0) return "--"
     val h = minutes / 60
     val m = minutes % 60
-    return if (h > 0) "${h}h ${m}m" else "${m}m"
+    return if (h > 0) "${h}h${m}m" else "${m}m"
+}
+
+private fun formatMonthDay(localDateStr: String): String {
+    return if (localDateStr.length >= 10) localDateStr.substring(5, 10) else localDateStr
 }
 
 private fun weekdayLabel(localDateStr: String): String {

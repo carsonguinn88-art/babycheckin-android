@@ -4,12 +4,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -19,9 +20,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.babycheckin.app.data.db.CheckinEntity
 import com.babycheckin.app.domain.TimeUtil
+import com.babycheckin.app.ui.theme.AppDimens
+import com.babycheckin.app.ui.theme.BabyColors
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -41,9 +45,16 @@ fun CheckinEditDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("编辑$kindLabel · ${record.localDate}") },
+        containerColor = BabyColors.CardBg,
+        shape = RoundedCornerShape(AppDimens.CardCorner),
+        title = {
+            Text(
+                text = "编辑$kindLabel · ${record.localDate}",
+                style = MaterialTheme.typography.titleLarge,
+            )
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = timeInput,
                     onValueChange = {
@@ -52,6 +63,7 @@ fun CheckinEditDialog(
                     },
                     label = { Text("打卡时间 (HH:mm)") },
                     singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -59,19 +71,20 @@ fun CheckinEditDialog(
                     onValueChange = { noteInput = it },
                     label = { Text("备注（可选）") },
                     maxLines = 3,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 if (errorText != null) {
                     Text(
                         text = errorText!!,
-                        color = MaterialTheme.colorScheme.error,
+                        color = BabyColors.Danger,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
                 if (confirmDelete) {
                     Text(
                         text = "确认删除这条记录吗？删除后不可恢复。",
-                        color = MaterialTheme.colorScheme.error,
+                        color = BabyColors.Danger,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -82,15 +95,17 @@ fun CheckinEditDialog(
                 if (confirmDelete) {
                     Button(
                         onClick = { onDelete(record.id) },
+                        shape = RoundedCornerShape(AppDimens.ButtonCorner),
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.error,
+                            containerColor = BabyColors.Danger,
+                            contentColor = Color.White,
                         ),
                     ) {
                         Text("确认删除")
                     }
                 } else {
                     TextButton(onClick = { confirmDelete = true }) {
-                        Text("删除", color = MaterialTheme.colorScheme.error)
+                        Text("删除", color = BabyColors.Danger)
                     }
                 }
                 Button(
@@ -115,6 +130,7 @@ fun CheckinEditDialog(
                             ),
                         )
                     },
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
                 ) {
                     Text("保存")
                 }
@@ -122,7 +138,7 @@ fun CheckinEditDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("取消")
+                Text("取消", color = BabyColors.TextSecondary)
             }
         },
     )
@@ -145,9 +161,13 @@ fun CheckinBackfillDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("补录打卡记录") },
+        containerColor = BabyColors.CardBg,
+        shape = RoundedCornerShape(AppDimens.CardCorner),
+        title = {
+            Text("补录打卡", style = MaterialTheme.typography.titleLarge)
+        },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = dateInput,
                     onValueChange = {
@@ -156,6 +176,7 @@ fun CheckinBackfillDialog(
                     },
                     label = { Text("日期 (YYYY-MM-DD)") },
                     singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
@@ -167,6 +188,10 @@ fun CheckinBackfillDialog(
                             if (timeInput == "17:00") timeInput = "08:00"
                         },
                         label = { Text("上学到校") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = BabyColors.PrimarySoft,
+                            selectedLabelColor = BabyColors.Primary,
+                        ),
                     )
                     FilterChip(
                         selected = kind == CheckinEntity.KIND_LEAVE,
@@ -175,6 +200,10 @@ fun CheckinBackfillDialog(
                             if (timeInput == "08:00") timeInput = "17:00"
                         },
                         label = { Text("放学离校") },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = BabyColors.PrimarySoft,
+                            selectedLabelColor = BabyColors.Primary,
+                        ),
                     )
                 }
 
@@ -186,6 +215,7 @@ fun CheckinBackfillDialog(
                     },
                     label = { Text("时间 (HH:mm)") },
                     singleLine = true,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
                     modifier = Modifier.fillMaxWidth(),
                 )
                 OutlinedTextField(
@@ -193,13 +223,14 @@ fun CheckinBackfillDialog(
                     onValueChange = { noteInput = it },
                     label = { Text("备注（可选）") },
                     maxLines = 3,
+                    shape = RoundedCornerShape(AppDimens.ButtonCorner),
                     modifier = Modifier.fillMaxWidth(),
                 )
 
                 if (errorText != null) {
                     Text(
                         text = errorText!!,
-                        color = MaterialTheme.colorScheme.error,
+                        color = BabyColors.Danger,
                         style = MaterialTheme.typography.bodySmall,
                     )
                 }
@@ -227,13 +258,14 @@ fun CheckinBackfillDialog(
                         .toEpochMilli()
                     onSubmit(millis, kind, noteInput.trim().ifBlank { null })
                 },
+                shape = RoundedCornerShape(AppDimens.ButtonCorner),
             ) {
                 Text("确认补录")
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss) {
-                Text("取消")
+            TextButton(onClick = onDismiss) {
+                Text("取消", color = BabyColors.TextSecondary)
             }
         },
     )
