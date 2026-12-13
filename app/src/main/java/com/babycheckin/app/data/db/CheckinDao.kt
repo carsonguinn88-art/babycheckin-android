@@ -25,6 +25,12 @@ interface CheckinDao {
     @Query("SELECT * FROM checkins WHERE localDate LIKE :monthPrefix ORDER BY localDate ASC, occurredAtMillis ASC")
     suspend fun getByMonthPrefix(monthPrefix: String): List<CheckinEntity>
 
+    @Query("SELECT * FROM checkins WHERE localDate LIKE :monthPrefix ORDER BY localDate ASC, occurredAtMillis ASC")
+    fun observeByMonthPrefix(monthPrefix: String): Flow<List<CheckinEntity>>
+
+    @Query("SELECT * FROM checkins ORDER BY localDate ASC, occurredAtMillis ASC")
+    suspend fun getAll(): List<CheckinEntity>
+
     @Query("SELECT * FROM checkins ORDER BY localDate DESC, occurredAtMillis DESC LIMIT :limit")
     suspend fun listRecent(limit: Int = 100): List<CheckinEntity>
 
@@ -40,5 +46,20 @@ interface CheckinDao {
         val saved = getByDateAndKind(entity.localDate, entity.kind)
             ?: error("Checkin row missing after insertIgnore for ${entity.localDate}/${entity.kind}")
         return saved to (rowId != -1L)
+    }
+
+    @Transaction
+    suspend fun importBatchIgnore(entities: List<CheckinEntity>): Pair<Int, Int> {
+        var inserted = 0
+        var skipped = 0
+        for (entity in entities) {
+            val rowId = insertIgnore(entity.copy(id = 0L))
+            if (rowId != -1L) {
+                inserted++
+            } else {
+                skipped++
+            }
+        }
+        return inserted to skipped
     }
 }
