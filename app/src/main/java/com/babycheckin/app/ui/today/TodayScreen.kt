@@ -3,6 +3,7 @@ package com.babycheckin.app.ui.today
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -11,17 +12,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,13 +55,16 @@ import com.babycheckin.app.domain.CheckinResult
 import com.babycheckin.app.domain.TimeUtil
 import com.babycheckin.app.service.CheckinMonitorService
 import com.babycheckin.app.service.MonitorScheduler
+import com.babycheckin.app.ui.permission.auditPermissions
 import com.babycheckin.app.ui.theme.AppDimens
 import com.babycheckin.app.ui.theme.BabyColors
 import com.babycheckin.app.ui.theme.CleanCard
 import com.babycheckin.app.ui.theme.StatusPill
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun TodayScreen(
@@ -70,12 +79,15 @@ fun TodayScreen(
     val checkinEngine = remember(repository) { CheckinEngine(repository) }
 
     var todayDate by remember { mutableStateOf(TimeUtil.localDateOf(System.currentTimeMillis())) }
+    var missingPermCount by remember { mutableStateOf(auditPermissions(context).missingCount) }
+
     val lifecycleOwner = context as? LifecycleOwner
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(lifecycleOwner, context) {
         if (lifecycleOwner != null) {
             val observer = LifecycleEventObserver { _, event ->
                 if (event == Lifecycle.Event.ON_RESUME) {
                     todayDate = TimeUtil.localDateOf(System.currentTimeMillis())
+                    missingPermCount = auditPermissions(context).missingCount
                 }
             }
             lifecycleOwner.lifecycle.addObserver(observer)
@@ -85,9 +97,14 @@ fun TodayScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        MonitorScheduler.loadPersistedWakeInfo(context)
+    }
+
     val settings by repository.observeSettings().collectAsState(initial = AppSettingsEntity())
     val todayRecords by repository.observeByDate(todayDate).collectAsState(initial = emptyList())
     val serviceStatus by CheckinMonitorService.status.collectAsState()
+    val wakeInfo by MonitorScheduler.wakeInfo.collectAsState()
 
     val todayStatus = remember(todayDate, todayRecords, settings) {
         checkinEngine.evaluateTodayStatus(todayDate, todayRecords, settings)
@@ -126,6 +143,8 @@ fun TodayScreen(
         }
     }
 
+    val schoolConfigured = settings.schoolLat != null && settings.schoolLng != null
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -134,36 +153,52 @@ fun TodayScreen(
             .padding(horizontal = AppDimens.ScreenHorizontalPadding, vertical = 20.dp),
         verticalArrangement = Arrangement.spacedBy(AppDimens.SectionSpacing),
     ) {
-        // 1. 顶部区：左侧大标题+日期，右侧紧凑状态小胶囊
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "${settings.childEmoji} ${settings.childName}",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp),
-                )
-                Text(
-                    text = formatChineseMonthDay(todayDate),
-                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
-                    color = BabyColors.TextSecondary,
-                )
-            }
-
-            StatusPill(
-                text = if (serviceStatus.isRunning) "监测中" else "待机中",
-                textColor = if (serviceStatus.isRunning) BabyColors.Primary else BabyColors.TextSecondary,
-                bgColor = if (serviceStatus.isRunning) BabyColors.PrimarySoft else BabyColors.NeutralPillBg,
-                dotColor = if (serviceStatus.isRunning) BabyColors.Primary else BabyColors.TextSecondary,
-                onClick = onNavigateToPermissionGuide,
+        // 1. 顶部标题区（仅左对齐名字与日期）
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = "${settings.childEmoji} ${settings.childName}",
+                style = MaterialTheme.typography.headlineSmall.copy(fontSize = 24.sp),
+            )
+            Text(
+                text = formatChineseMonthDay(todayDate),
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp),
+                color = BabyColors.TextSecondary,
             )
         }
 
-        Spacer(modifier = Modifier.height(4.dp))
+        // 2. 条件提醒条（全部就绪时不渲染）
+        if (missingPermCount > 0 || !schoolConfigured) {
+            val alertText = if (missingPermCount > 0) {
+                "还有 $missingPermCount 项后台权限未开启，点击去完成 →"
+            } else {
+                "尚未设置学校位置，点击去设置 →"
+            }
+            val onAlertClick = if (missingPermCount > 0) {
+                onNavigateToPermissionGuide
+            } else {
+                onNavigateToSettings
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(AppDimens.ButtonCorner))
+                    .background(BabyColors.WarningSoft)
+                    .clickable(onClick = onAlertClick)
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = alertText,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = BabyColors.Warning,
+                )
+            }
+        }
 
-        // 2. 核心双卡：上学到校 & 放学离校
+        // 3. 核心双卡：上学到校 & 放学离校
         TodayCheckinCard(
             title = "上学到校",
             windowText = "${settings.arriveStart}–${settings.arriveEnd}",
@@ -182,26 +217,112 @@ fun TodayScreen(
             onCardClick = { rec -> editingRecord = rec },
         )
 
-        // 3. 底部轻提示：仅未设学校坐标时展示
-        if (settings.schoolLat == null || settings.schoolLng == null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(AppDimens.ButtonCorner))
-                    .background(BabyColors.WarningSoft)
-                    .clickable(onClick = onNavigateToSettings)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "尚未设置学校位置，去设置 →",
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    ),
-                    color = BabyColors.Warning,
-                )
+        // 4. 后台自动监测卡（位于双卡下方，主次分明）
+        CleanCard {
+            val isRunning = serviceStatus.isRunning
+            val snap = serviceStatus.latestSnapshot
+            val kindLabel = when (serviceStatus.activeKind) {
+                CheckinEntity.KIND_ARRIVE -> "上学"
+                CheckinEntity.KIND_LEAVE -> "放学"
+                else -> "围栏"
+            }
+            val statusLine = if (isRunning) {
+                val distText = snap?.distanceM?.let { "距学校 ${it.toInt()}m" } ?: "定位中"
+                val dwellText = snap?.let { "停留 ${it.elapsedDwellSeconds}/${it.targetDwellSeconds}s" } ?: ""
+                "正在监测${kindLabel}围栏 · $distText${if (dwellText.isNotEmpty()) " · $dwellText" else ""}"
+            } else {
+                val wakeLabel = wakeInfo.triggerAtMillis?.let { millis ->
+                    formatNextWakeLabel(millis, todayDate)
+                }
+                if (wakeLabel != null) {
+                    "后台待机中 · 下次唤醒 $wakeLabel"
+                } else {
+                    "后台待机中 · ${wakeInfo.note}"
+                }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isRunning) BabyColors.Primary else BabyColors.TextSecondary,
+                            ),
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = statusLine,
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = 13.sp,
+                            fontFeatureSettings = "tnum",
+                        ),
+                        color = BabyColors.TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+
+                if (isRunning) {
+                    OutlinedButton(
+                        onClick = {
+                            MonitorScheduler.stopMonitorService(context)
+                            onShowMessage("已停止后台监测")
+                        },
+                        shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        Text("停止监测", color = BabyColors.Danger)
+                    }
+                } else {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Button(
+                            onClick = {
+                                if (!CheckinMonitorService.hasLocationPermission(context)) {
+                                    onShowMessage("请先授予位置权限")
+                                    onNavigateToPermissionGuide()
+                                } else if (!schoolConfigured) {
+                                    onShowMessage("请先设置学校位置")
+                                    onNavigateToSettings()
+                                } else {
+                                    val started = MonitorScheduler.startMonitorService(
+                                        context = context,
+                                        kind = null,
+                                        windowEndMillis = null,
+                                        isManualTest = true,
+                                    )
+                                    onShowMessage(
+                                        if (started) "已启动前台围栏监测" else "启动失败，请检查权限",
+                                    )
+                                }
+                            },
+                            shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Text("立即启动监测")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                scope.launch {
+                                    val current = repository.getOrCreateSettings()
+                                    MonitorScheduler.syncSchedule(context, current, repository)
+                                    onShowMessage("已同步自动唤醒调度")
+                                }
+                            },
+                            shape = RoundedCornerShape(AppDimens.ButtonCorner),
+                        ) {
+                            Text("同步", color = BabyColors.Primary)
+                        }
+                    }
+                }
             }
         }
     }
@@ -395,6 +516,18 @@ private fun TodayCheckinCard(
                 )
             }
         }
+    }
+}
+
+private fun formatNextWakeLabel(triggerAtMillis: Long, todayDateStr: String): String {
+    val zdt = Instant.ofEpochMilli(triggerAtMillis).atZone(TimeUtil.DEFAULT_ZONE)
+    val wakeDate = zdt.toLocalDate()
+    val today = runCatching { LocalDate.parse(todayDateStr) }.getOrNull()
+    val timeText = zdt.format(DateTimeFormatter.ofPattern("HH:mm"))
+    return when {
+        today != null && wakeDate == today -> "今天 $timeText"
+        today != null && wakeDate == today.plusDays(1) -> "明天 $timeText"
+        else -> zdt.format(DateTimeFormatter.ofPattern("MM-dd HH:mm"))
     }
 }
 

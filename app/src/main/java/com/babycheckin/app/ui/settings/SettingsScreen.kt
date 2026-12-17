@@ -1,10 +1,6 @@
 package com.babycheckin.app.ui.settings
 
 import android.Manifest
-import android.content.Context
-import android.content.pm.PackageManager
-import android.os.Build
-import android.os.PowerManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -43,14 +39,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.core.content.ContextCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.LifecycleOwner
 import com.babycheckin.app.data.db.AppSettingsEntity
 import com.babycheckin.app.data.repository.CheckinRepository
 import com.babycheckin.app.domain.TimeUtil
@@ -60,7 +51,6 @@ import com.babycheckin.app.export.RestoreOutcome
 import com.babycheckin.app.location.CoordSystem
 import com.babycheckin.app.location.CoordTransform
 import com.babycheckin.app.location.NativeLocationTracker
-import com.babycheckin.app.service.CheckinNotificationHelper
 import com.babycheckin.app.service.MonitorScheduler
 import com.babycheckin.app.ui.theme.AppDimens
 import com.babycheckin.app.ui.theme.BabyColors
@@ -86,8 +76,7 @@ private enum class SettingsDialog {
 @Composable
 fun SettingsScreen(
     repository: CheckinRepository,
-    onOpenLocationDebug: () -> Unit,
-    onOpenPermissionGuide: () -> Unit,
+    onOpenAdvancedTools: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -99,22 +88,6 @@ fun SettingsScreen(
     var pendingRestoreJson by remember { mutableStateOf<Pair<String, Int>?>(null) }
     var overwriteSettingsOnRestore by remember { mutableStateOf(true) }
     var restoreResultDialog by remember { mutableStateOf<String?>(null) }
-    var missingPermCount by remember { mutableStateOf(countMissingPermissions(context)) }
-
-    val lifecycleOwner = context as? LifecycleOwner
-    DisposableEffect(lifecycleOwner) {
-        if (lifecycleOwner != null) {
-            val observer = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) {
-                    missingPermCount = countMissingPermissions(context)
-                }
-            }
-            lifecycleOwner.lifecycle.addObserver(observer)
-            onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-        } else {
-            onDispose { }
-        }
-    }
 
     fun persistAndSync(updated: AppSettingsEntity) {
         scope.launch {
@@ -263,27 +236,9 @@ fun SettingsScreen(
             }
         }
 
-        // 分组 3：后台与诊断
+        // 分组 3：数据与高级（下沉测试与权限至二级页）
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionHeader("后台与诊断")
-            CleanCard(paddingHorizontal = false) {
-                SettingsListRow(
-                    title = "后台运行与权限自检",
-                    valueText = if (missingPermCount == 0) "已就绪" else "待配置 $missingPermCount 项",
-                    valueColor = if (missingPermCount == 0) BabyColors.Primary else BabyColors.Warning,
-                    onClick = onOpenPermissionGuide,
-                )
-                HairlineDivider(modifier = Modifier.padding(horizontal = AppDimens.CardPadding))
-                SettingsListRow(
-                    title = "实时定位诊断",
-                    onClick = onOpenLocationDebug,
-                )
-            }
-        }
-
-        // 分组 4：数据管理
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            SectionHeader("数据管理")
+            SectionHeader("数据与高级")
             CleanCard(paddingHorizontal = false) {
                 SettingsListRow(
                     title = "导出 CSV（Excel 可读）",
@@ -310,6 +265,11 @@ fun SettingsScreen(
                             arrayOf("application/json", "text/plain", "*/*"),
                         )
                     },
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = AppDimens.CardPadding))
+                SettingsListRow(
+                    title = "高级与诊断",
+                    onClick = onOpenAdvancedTools,
                 )
             }
         }
@@ -892,32 +852,6 @@ private fun GeofenceConfigDialog(
             }
         },
     )
-}
-
-private fun countMissingPermissions(context: Context): Int {
-    var missing = 0
-    if (ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) !=
-        PackageManager.PERMISSION_GRANTED
-    ) {
-        missing++
-    }
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-        ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_BACKGROUND_LOCATION) !=
-        PackageManager.PERMISSION_GRANTED
-    ) {
-        missing++
-    }
-    if (!CheckinNotificationHelper.hasNotificationPermission(context)) {
-        missing++
-    }
-    val pm = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-    if (!pm.isIgnoringBatteryOptimizations(context.packageName)) {
-        missing++
-    }
-    if (!MonitorScheduler.canScheduleExactAlarms(context)) {
-        missing++
-    }
-    return missing
 }
 
 private fun formatCoord(value: Double): String = String.format(Locale.US, "%.6f", value)

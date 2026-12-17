@@ -18,6 +18,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
@@ -45,6 +48,8 @@ object BabyColors {
     val TextSecondary = Color(0xFF6B7280)
     val DividerColor = Color(0xFFECEEEB)
     val NeutralPillBg = Color(0xFFECEEEB)
+    val SnackbarBg = Color(0xFF1F2937)
+    val SnackbarAction = Color(0xFF86EFAC)
 }
 
 object AppDimens {
@@ -77,6 +82,9 @@ private val LightColorScheme = lightColorScheme(
     onErrorContainer = BabyColors.Danger,
     outline = BabyColors.DividerColor,
     outlineVariant = BabyColors.DividerColor,
+    inverseSurface = BabyColors.SnackbarBg,
+    inverseOnSurface = Color.White,
+    inversePrimary = BabyColors.PrimarySoft,
 )
 
 private val AppShapes = Shapes(
@@ -136,6 +144,25 @@ fun BabyCheckinTheme(content: @Composable () -> Unit) {
         typography = AppTypography,
         content = content,
     )
+}
+
+@Composable
+fun BabyCheckinSnackbarHost(
+    hostState: SnackbarHostState,
+    modifier: Modifier = Modifier,
+) {
+    SnackbarHost(
+        hostState = hostState,
+        modifier = modifier,
+    ) { data ->
+        Snackbar(
+            snackbarData = data,
+            containerColor = BabyColors.SnackbarBg,
+            contentColor = Color.White,
+            actionColor = BabyColors.SnackbarAction,
+            shape = RoundedCornerShape(AppDimens.ButtonCorner),
+        )
+    }
 }
 
 @Composable
