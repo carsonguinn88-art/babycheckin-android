@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
@@ -23,6 +24,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Typography
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -117,7 +119,6 @@ private val AppTypography = Typography(
     bodyMedium = TextStyle(
         fontSize = 14.sp,
         lineHeight = 20.sp,
-        color = BabyColors.TextPrimary,
     ),
     bodySmall = TextStyle(
         fontSize = 12.sp,
@@ -155,12 +156,56 @@ fun BabyCheckinSnackbarHost(
         hostState = hostState,
         modifier = modifier,
     ) { data ->
+        val actionLabel = data.visuals.actionLabel
+        val actionComposable: (@Composable () -> Unit)? = if (actionLabel != null) {
+            {
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = BabyColors.SnackbarAction,
+                    ),
+                    onClick = { data.performAction() },
+                ) {
+                    Text(
+                        text = actionLabel,
+                        color = BabyColors.SnackbarAction,
+                    )
+                }
+            }
+        } else {
+            null
+        }
+        val dismissActionComposable: (@Composable () -> Unit)? = if (data.visuals.withDismissAction) {
+            {
+                TextButton(
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = Color.White,
+                    ),
+                    onClick = { data.dismiss() },
+                ) {
+                    Text(
+                        text = "关闭",
+                        color = Color.White,
+                    )
+                }
+            }
+        } else {
+            null
+        }
         Snackbar(
-            snackbarData = data,
+            modifier = Modifier.padding(12.dp),
             containerColor = BabyColors.SnackbarBg,
             contentColor = Color.White,
-            actionColor = BabyColors.SnackbarAction,
+            actionContentColor = BabyColors.SnackbarAction,
+            dismissActionContentColor = Color.White,
             shape = RoundedCornerShape(AppDimens.ButtonCorner),
+            action = actionComposable,
+            dismissAction = dismissActionComposable,
+            content = {
+                Text(
+                    text = data.visuals.message,
+                    color = Color.White,
+                )
+            },
         )
     }
 }
