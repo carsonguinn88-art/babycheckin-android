@@ -24,6 +24,11 @@ data class CheckinEntity(
     val source: String = SOURCE_AUTO, // "auto" | "manual"
     val note: String? = null,
     val createdAtMillis: Long,
+    val uuid: String = "",
+    val spaceId: String = "family",
+    val version: Int = 1,
+    val deletedAtMillis: Long? = null,
+    val serverSeq: Long = 0L,
 ) {
     companion object {
         const val KIND_ARRIVE = "arrive"

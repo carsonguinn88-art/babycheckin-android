@@ -22,6 +22,12 @@ data class AppSettingsEntity(
     val leaveEnd: String = "20:00",
     val autoArriveEnabled: Boolean = true,
     val autoLeaveEnabled: Boolean = true,
+    val serverUrl: String = "",
+    val authToken: String = "",
+    val memberId: Int = 0,
+    val memberName: String = "",
+    val activeSpaceId: String = "family",
+    val lastSyncAtMillis: Long = 0L,
 ) {
     companion object {
         const val SINGLETON_ID = 1

@@ -74,6 +74,7 @@ class CheckinMonitorService : Service() {
 
         val targetKind = intent?.getStringExtra(MonitorScheduler.EXTRA_WINDOW_KIND)
         val isManualTest = intent?.getBooleanExtra(EXTRA_MANUAL_TEST, false) ?: false
+        val targetSeconds = intent?.getIntExtra(EXTRA_TARGET_SECONDS, 120)?.takeIf { it > 0 } ?: 120
         val kindLabel = kindDisplay(targetKind)
 
         val initialNotification = CheckinNotificationHelper.buildOngoingNotification(
@@ -81,7 +82,7 @@ class CheckinMonitorService : Service() {
             kindLabel = kindLabel,
             distanceM = null,
             elapsedSeconds = 0,
-            targetSeconds = 120,
+            targetSeconds = targetSeconds,
             detailText = "正在初始化${kindLabel}围栏监测...",
         )
 
@@ -269,6 +270,7 @@ class CheckinMonitorService : Service() {
         const val ACTION_START = "com.babycheckin.app.service.START"
         const val ACTION_STOP = "com.babycheckin.app.service.STOP"
         const val EXTRA_MANUAL_TEST = "extra_manual_test"
+        const val EXTRA_TARGET_SECONDS = "extra_target_seconds"
 
         private val _status = MutableStateFlow(MonitorServiceStatus())
         val status: StateFlow<MonitorServiceStatus> = _status.asStateFlow()

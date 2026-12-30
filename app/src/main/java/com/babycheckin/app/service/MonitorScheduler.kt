@@ -147,6 +147,8 @@ object MonitorScheduler {
         note: String,
     ) {
         val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+        val oppositeAction = if (action == ACTION_START_MONITOR) ACTION_STOP_MONITOR else ACTION_START_MONITOR
+        alarmManager.cancel(buildAlarmPendingIntent(context, oppositeAction, null))
         val pendingIntent = buildAlarmPendingIntent(context, action, kind)
         alarmManager.cancel(pendingIntent)
 

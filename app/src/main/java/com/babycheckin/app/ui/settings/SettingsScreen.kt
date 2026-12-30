@@ -79,6 +79,7 @@ fun SettingsScreen(
     onOpenAdvancedTools: () -> Unit,
     onShowMessage: (String) -> Unit,
     modifier: Modifier = Modifier,
+    onOpenCloudSync: () -> Unit = {},
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -180,6 +181,18 @@ fun SettingsScreen(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             SectionHeader("日常与规则")
             CleanCard(paddingHorizontal = false) {
+                val cloudConnected = settings.serverUrl.isNotBlank() && settings.authToken.isNotBlank()
+                SettingsListRow(
+                    title = "云同步与家庭账号",
+                    valueText = if (cloudConnected) {
+                        settings.memberName.ifBlank { "已连接" }
+                    } else {
+                        "未连接"
+                    },
+                    valueColor = if (cloudConnected) BabyColors.Primary else BabyColors.TextSecondary,
+                    onClick = onOpenCloudSync,
+                )
+                HairlineDivider(modifier = Modifier.padding(horizontal = AppDimens.CardPadding))
                 SettingsListRow(
                     title = "宝宝与学校",
                     valueText = "${settings.childEmoji} ${settings.childName} · ${settings.schoolName}",
@@ -330,7 +343,11 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        Text("同时恢复系统设置", style = MaterialTheme.typography.bodyMedium)
+                        Text(
+                            text = "同时恢复系统设置",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = BabyColors.TextPrimary,
+                        )
                         Switch(
                             checked = overwriteSettingsOnRestore,
                             onCheckedChange = { overwriteSettingsOnRestore = it },
