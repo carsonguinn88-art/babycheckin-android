@@ -393,8 +393,14 @@ class SyncApiClient {
             val text = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
                 val errObj = runCatching { JSONObject(text) }.getOrNull()
-                val errCode = errObj?.optString("code", "HTTP_$code") ?: "HTTP_$code"
-                val errMsg = errObj?.optString("error", text.ifBlank { "HTTP $code" }) ?: "HTTP $code"
+                val nestedErr = errObj?.optJSONObject("error")
+                val errCode = nestedErr?.optString("code", "")?.ifBlank { null }
+                    ?: errObj?.optString("code", "")?.ifBlank { null }
+                    ?: "HTTP_$code"
+                val errMsg = nestedErr?.optString("message", "")?.ifBlank { null }
+                    ?: errObj?.optString("message", "")?.ifBlank { null }
+                    ?: errObj?.optString("error", "")?.ifBlank { null }
+                    ?: text.ifBlank { "HTTP $code" }
                 throw SyncApiException(code, errCode, errMsg)
             }
             if (text.isBlank()) JSONObject() else JSONObject(text)
@@ -404,9 +410,9 @@ class SyncApiClient {
     }
 
     private fun parseCategory(obj: JSONObject): CategoryDto = CategoryDto(
-        uuid = obj.getString("uuid"),
+        uuid = obj.optString("uuid", "").ifBlank { "cat-${obj.optInt("id", 0)}" },
         serverId = if (obj.isNull("serverId")) null else obj.optInt("serverId"),
-        spaceId = obj.getString("spaceId"),
+        spaceId = obj.optString("spaceId", "family").ifBlank { "family" },
         name = obj.optString("name", ""),
         type = obj.optString("type", "expense"),
         sort = obj.optInt("sort", 0),
@@ -419,9 +425,9 @@ class SyncApiClient {
     )
 
     private fun parseTxn(obj: JSONObject): TxnDto = TxnDto(
-        uuid = obj.getString("uuid"),
+        uuid = obj.optString("uuid", "").ifBlank { "txn-${obj.optInt("id", 0)}" },
         serverId = if (obj.isNull("serverId")) null else obj.optInt("serverId"),
-        spaceId = obj.getString("spaceId"),
+        spaceId = obj.optString("spaceId", "family").ifBlank { "family" },
         memberId = obj.optInt("memberId", 0),
         memberName = obj.optString("memberName", ""),
         type = obj.optString("type", "expense"),
