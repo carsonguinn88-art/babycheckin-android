@@ -40,6 +40,7 @@ import com.babycheckin.app.data.db.ChannelEntity
 import com.babycheckin.app.data.db.SpaceEntity
 import com.babycheckin.app.data.sync.SyncApiClient
 import com.babycheckin.app.data.sync.SyncEngine
+import com.babycheckin.app.data.sync.PasswordChangeRules
 import com.babycheckin.app.data.sync.SyncResult
 import com.babycheckin.app.data.sync.SyncScheduler
 import com.babycheckin.app.ui.theme.AppDimens
@@ -75,6 +76,9 @@ fun SyncSettingsScreen(
         mutableStateOf(currentSettings.memberName)
     }
     var passwordInput by remember { mutableStateOf("") }
+    var currentPasswordInput by remember { mutableStateOf("") }
+    var newPasswordInput by remember { mutableStateOf("") }
+    var confirmPasswordInput by remember { mutableStateOf("") }
     var isBusy by remember { mutableStateOf(false) }
 
     val lastSyncText = remember(currentSettings.lastSyncAtMillis) {
@@ -360,6 +364,97 @@ fun SyncSettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                 ) {
                     Text("退出云同步")
+                }
+            }
+
+            // 修改登录密码：成功后所有会话失效，本地需要重新登录
+            CleanCard {
+                Text(
+                    text = "修改登录密码",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Spacer(modifier = Modifier.height(12.dp))
+
+                OutlinedTextField(
+                    value = currentPasswordInput,
+                    onValueChange = { currentPasswordInput = it },
+                    label = { Text("当前密码") },
+                    singleLine = true,
+                    enabled = !isBusy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = newPasswordInput,
+                    onValueChange = { newPasswordInput = it },
+                    label = { Text("新密码（至少 8 位）") },
+                    singleLine = true,
+                    enabled = !isBusy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(10.dp))
+
+                OutlinedTextField(
+                    value = confirmPasswordInput,
+                    onValueChange = { confirmPasswordInput = it },
+                    label = { Text("再次输入新密码") },
+                    singleLine = true,
+                    enabled = !isBusy,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Button(
+                    onClick = {
+                        val validation = PasswordChangeRules.validate(
+                            currentPasswordInput,
+                            newPasswordInput,
+                            confirmPasswordInput,
+                        )
+                        if (validation != null) {
+                            onShowMessage(validation)
+                            return@Button
+                        }
+                        val baseUrl = currentSettings.serverUrl.trim()
+                        val token = currentSettings.authToken.trim()
+                        isBusy = true
+                        scope.launch {
+                            val result = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    SyncApiClient().changePassword(
+                                        baseUrl = baseUrl,
+                                        token = token,
+                                        currentPassword = currentPasswordInput,
+                                        newPassword = newPasswordInput,
+                                    )
+                                }
+                            }
+                            isBusy = false
+                            result.onSuccess {
+                                val latest = db.appSettingsDao().get() ?: AppSettingsEntity()
+                                db.appSettingsDao().upsert(latest.copy(authToken = ""))
+                                currentPasswordInput = ""
+                                newPasswordInput = ""
+                                confirmPasswordInput = ""
+                                passwordInput = ""
+                                onShowMessage("密码已修改，请用新密码重新登录")
+                            }.onFailure { err ->
+                                onShowMessage("修改失败：${err.message ?: "未知错误"}")
+                            }
+                        }
+                    },
+                    enabled = !isBusy,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Text("修改密码")
                 }
             }
         }

@@ -138,6 +138,24 @@ class SyncApiClient {
         )
     }
 
+    fun changePassword(
+        baseUrl: String,
+        token: String,
+        currentPassword: String,
+        newPassword: String,
+    ) {
+        val body = JSONObject().apply {
+            put("currentPassword", currentPassword)
+            put("newPassword", newPassword)
+        }
+        requestJson(
+            method = "POST",
+            url = "${baseUrl.trimEnd('/')}/api/password",
+            token = token,
+            body = body.toString(),
+        )
+    }
+
     fun fetchSpaces(baseUrl: String, token: String): List<SpaceDto> {
         val json = requestJson(
             method = "GET",
