@@ -58,7 +58,19 @@ jobs:
           chmod +x gradlew
 
       - name: Run unit tests and assemble debug APK
-        run: ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace
+        run: |
+          set -o pipefail
+          ./gradlew testDebugUnitTest assembleDebug --no-daemon --stacktrace 2>&1 | tee "$RUNNER_TEMP/gradle-build.log"
+
+      - name: Publish Gradle failure excerpt to job summary
+        if: failure()
+        run: |
+          {
+            echo "### Gradle failure excerpt"
+            echo '```'
+            tail -c 50000 "$RUNNER_TEMP/gradle-build.log" 2>/dev/null || echo "(no log captured)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload Debug APK
         uses: actions/upload-artifact@v4

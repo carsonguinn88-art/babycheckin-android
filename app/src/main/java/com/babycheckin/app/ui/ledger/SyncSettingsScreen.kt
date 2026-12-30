@@ -112,8 +112,8 @@ fun SyncSettingsScreen(
                     } else {
                         "未配置"
                     },
-                    containerColor = if (isLoggedIn) BabyColors.PrimarySoft else BabyColors.WarningSoft,
-                    contentColor = if (isLoggedIn) BabyColors.Primary else BabyColors.Warning,
+                    textColor = if (isLoggedIn) BabyColors.Primary else BabyColors.Warning,
+                    bgColor = if (isLoggedIn) BabyColors.PrimarySoft else BabyColors.WarningSoft,
                 )
             }
             Spacer(modifier = Modifier.height(12.dp))
