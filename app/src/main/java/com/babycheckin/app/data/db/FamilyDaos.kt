@@ -43,11 +43,17 @@ interface CategoryDao {
     @Query("SELECT * FROM categories WHERE uuid = :uuid LIMIT 1")
     suspend fun getByUuid(uuid: String): CategoryEntity?
 
+    @Query("SELECT * FROM categories WHERE serverId = :serverId LIMIT 1")
+    suspend fun getByServerId(serverId: Int): CategoryEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: CategoryEntity)
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertAll(items: List<CategoryEntity>)
+
+    @Query("DELETE FROM categories WHERE uuid = :uuid")
+    suspend fun deleteByUuid(uuid: String)
 
     @Query(
         "UPDATE categories SET deletedAtMillis = :deletedAtMillis, updatedAtMillis = :updatedAtMillis " +
@@ -102,6 +108,17 @@ interface TxnDao {
 
     @Query("UPDATE txns SET hasConflict = :hasConflict, conflictNote = :conflictNote WHERE uuid = :uuid")
     suspend fun markConflict(uuid: String, hasConflict: Boolean, conflictNote: String)
+
+    @Query(
+        "UPDATE txns SET categoryUuid = :newUuid, categoryServerId = :newServerId, " +
+            "categoryName = :newName WHERE categoryUuid = :oldUuid",
+    )
+    suspend fun remapCategoryTxn(
+        oldUuid: String,
+        newUuid: String,
+        newServerId: Int?,
+        newName: String,
+    )
 }
 
 @Dao

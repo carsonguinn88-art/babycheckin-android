@@ -256,7 +256,10 @@ class SyncApiClient {
                 token = token,
                 body = null,
             )
-            if (json.optString("code") == "RESYNC_REQUIRED" || json.optBoolean("resyncRequired", false)) {
+            if (json.optString("status") == "RESYNC_REQUIRED" ||
+                json.optString("code") == "RESYNC_REQUIRED" ||
+                json.optBoolean("resyncRequired", false)
+            ) {
                 return PullResult(
                     changes = emptyList(),
                     latestSeq = 0L,
@@ -269,17 +272,18 @@ class SyncApiClient {
                 for (i in 0 until arr.length()) {
                     val item = arr.getJSONObject(i)
                     val entityType = item.optString("entityType", "txn")
-                    val seq = item.optLong("seq", 0L)
-                    val payload = item.optJSONObject("record") ?: item
+                    val seq = item.optLong("serverSeq", item.optLong("seq", 0L))
                     when (entityType) {
-                        "category" -> add(PullChange(entityType = "category", seq = seq, category = parseCategory(payload)))
-                        else -> add(PullChange(entityType = "txn", seq = seq, txn = parseTxn(payload)))
+                        "category" -> add(PullChange(entityType = "category", seq = seq, category = parseCategory(item)))
+                        "txn" -> add(PullChange(entityType = "txn", seq = seq, txn = parseTxn(item)))
+                        // checkin / baby_event 暂不在客户端结算范围内，跳过
+                        else -> Unit
                     }
                 }
             }
             PullResult(
                 changes = changes,
-                latestSeq = json.optLong("latestSeq", sinceSeq),
+                latestSeq = json.optLong("nextSeq", json.optLong("latestSeq", sinceSeq)),
                 hasMore = json.optBoolean("hasMore", false),
                 resyncRequired = false,
             )
@@ -409,42 +413,61 @@ class SyncApiClient {
         }
     }
 
-    private fun parseCategory(obj: JSONObject): CategoryDto = CategoryDto(
-        uuid = obj.optString("uuid", "").ifBlank { "cat-${obj.optInt("id", 0)}" },
-        serverId = if (obj.isNull("serverId")) null else obj.optInt("serverId"),
-        spaceId = obj.optString("spaceId", "family").ifBlank { "family" },
-        name = obj.optString("name", ""),
-        type = obj.optString("type", "expense"),
-        sort = obj.optInt("sort", 0),
-        archived = obj.optBoolean("archived", false),
-        createdAtMillis = obj.optLong("createdAtMillis", 0L),
-        updatedAtMillis = obj.optLong("updatedAtMillis", 0L),
-        deletedAtMillis = if (obj.isNull("deletedAtMillis")) null else obj.optLong("deletedAtMillis"),
-        version = obj.optInt("version", 1),
-        serverSeq = obj.optLong("serverSeq", 0L),
-    )
+    private fun parseCategory(obj: JSONObject): CategoryDto {
+        // 兼容两种形状：/api/meta 的扁平对象，以及 /api/sync/pull 的 SyncRecord（字段在 data 里）
+        val d = obj.optJSONObject("data") ?: obj
+        return CategoryDto(
+            uuid = obj.optString("uuid", "").ifBlank { "cat-${d.optInt("id", 0)}" },
+            serverId = when {
+                !d.isNull("id") -> d.optInt("id")
+                !d.isNull("serverId") -> d.optInt("serverId")
+                else -> null
+            },
+            spaceId = obj.optString("spaceId", "family").ifBlank { "family" },
+            name = d.optString("name", ""),
+            type = d.optString("type", "expense"),
+            sort = d.optInt("sort", 0),
+            archived = d.optBoolean("archived", false) || d.optInt("archived", 0) == 1,
+            createdAtMillis = d.optLong("createdAt", d.optLong("createdAtMillis", 0L)),
+            updatedAtMillis = d.optLong("updatedAt", d.optLong("updatedAtMillis", 0L)),
+            deletedAtMillis = if (obj.isNull("deletedAt")) null else obj.optLong("deletedAt", 0L),
+            version = obj.optInt("version", 1),
+            serverSeq = obj.optLong("serverSeq", 0L),
+        )
+    }
 
-    private fun parseTxn(obj: JSONObject): TxnDto = TxnDto(
-        uuid = obj.optString("uuid", "").ifBlank { "txn-${obj.optInt("id", 0)}" },
-        serverId = if (obj.isNull("serverId")) null else obj.optInt("serverId"),
-        spaceId = obj.optString("spaceId", "family").ifBlank { "family" },
-        memberId = obj.optInt("memberId", 0),
-        memberName = obj.optString("memberName", ""),
-        type = obj.optString("type", "expense"),
-        amountCents = obj.optLong("amountCents", 0L),
-        categoryUuid = obj.optString("categoryUuid", ""),
-        categoryServerId = if (obj.isNull("categoryServerId")) null else obj.optInt("categoryServerId"),
-        categoryName = obj.optString("categoryName", ""),
-        channelId = obj.optInt("channelId", 1),
-        channelCode = obj.optString("channelCode", "wechat"),
-        channelName = obj.optString("channelName", "微信"),
-        channelInStats = obj.optBoolean("channelInStats", true),
-        occurredAtMillis = obj.optLong("occurredAtMillis", 0L),
-        note = obj.optString("note", ""),
-        createdAtMillis = obj.optLong("createdAtMillis", 0L),
-        updatedAtMillis = obj.optLong("updatedAtMillis", 0L),
-        deletedAtMillis = if (obj.isNull("deletedAtMillis")) null else obj.optLong("deletedAtMillis"),
-        version = obj.optInt("version", 1),
-        serverSeq = obj.optLong("serverSeq", 0L),
-    )
+    private fun parseTxn(obj: JSONObject): TxnDto {
+        val d = obj.optJSONObject("data") ?: obj
+        return TxnDto(
+            uuid = obj.optString("uuid", "").ifBlank { "txn-${d.optInt("id", 0)}" },
+            serverId = when {
+                !d.isNull("id") -> d.optInt("id")
+                !d.isNull("serverId") -> d.optInt("serverId")
+                else -> null
+            },
+            spaceId = obj.optString("spaceId", "family").ifBlank { "family" },
+            memberId = d.optInt("memberId", 0),
+            memberName = d.optString("memberName", ""),
+            type = d.optString("type", "expense"),
+            amountCents = d.optLong("amountCents", 0L),
+            categoryUuid = d.optString("categoryUuid", ""),
+            categoryServerId = when {
+                !d.isNull("categoryId") -> d.optInt("categoryId")
+                !d.isNull("categoryServerId") -> d.optInt("categoryServerId")
+                else -> null
+            },
+            categoryName = d.optString("categoryName", ""),
+            channelId = d.optInt("channelId", 1),
+            channelCode = d.optString("channelCode", ""),
+            channelName = d.optString("channelName", ""),
+            channelInStats = d.optBoolean("channelInStats", true),
+            occurredAtMillis = d.optLong("occurredAt", d.optLong("occurredAtMillis", 0L)),
+            note = d.optString("note", ""),
+            createdAtMillis = d.optLong("createdAt", d.optLong("createdAtMillis", 0L)),
+            updatedAtMillis = d.optLong("updatedAt", d.optLong("updatedAtMillis", 0L)),
+            deletedAtMillis = if (obj.isNull("deletedAt")) null else obj.optLong("deletedAt", 0L),
+            version = obj.optInt("version", 1),
+            serverSeq = obj.optLong("serverSeq", 0L),
+        )
+    }
 }
